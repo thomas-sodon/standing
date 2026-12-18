@@ -22,6 +22,7 @@ import {
 } from "./db";
 import { bookingTemplate, eligibility, enabledQuestions, locationChoices } from "./eventtypes";
 import { h, jsonForScript, page, raw, type Raw } from "./html";
+import { DISCONNECT_EFFECTS, HOME_CSS, HOME_NAV, HOME_TITLE, homeBody } from "./home";
 import { availabilityWindows, classify, markHeld, validateChoice, type Slot } from "./plan";
 import { isValidTimeZone, iso, localDate, seriesStarts } from "./time";
 import { bookPendingForOwner } from "./booker";
@@ -88,12 +89,28 @@ async function currentOwner(req: Request, env: Env, deps: Deps): Promise<OwnerRo
 }
 
 function notFound(): Response {
-  const res = page("Not found", h`<h1>Not found</h1><p>This link doesn't exist or has been turned off.</p><p><a href="/">Standing</a></p>`);
+  const res = page(
+    "Not found - Standing",
+    h`<h1>Not found</h1><p>This link doesn't exist or has been turned off.</p>
+<p>If someone sent it to you, ask them for a new one.</p><p><a href="/">What is Standing?</a></p>`,
+  );
   return new Response(res.body, { status: 404, headers: res.headers });
 }
 
 function errorPage(message: string, status = 400): Response {
-  const res = page("Something went wrong", h`<h1>Something went wrong</h1><p>${message}</p><p><a href="/">Back to Standing</a></p>`);
+  const res = page("Something went wrong - Standing", h`<h1>Something went wrong</h1><p>${message}</p><p><a href="/">Back to Standing</a></p>`);
+  return new Response(res.body, { status, headers: res.headers });
+}
+
+/** For clients on a booking link: they came to book with someone, not to read about Standing. */
+function bookingErrorPage(detail: string | null, status: number): Response {
+  const res = page(
+    "Booking page not working - Standing",
+    h`<h1>This booking page isn't working right now</h1>
+${detail ? h`<p>${detail}</p>` : h`<p>Please try again in a few minutes.</p>`}
+<p>If it keeps happening, contact the person who sent you this link.</p>
+<p class="small"><a href="/">What is Standing?</a></p>`,
+  );
   return new Response(res.body, { status, headers: res.headers });
 }
 
@@ -144,7 +161,8 @@ export async function handle(req: Request, env: Env, deps: Deps): Promise<Respon
     if (path.startsWith("/b/") && path !== `/b/${path.split("/")[2]}`) {
       return json({ error: e instanceof CalendlyError ? e.userMessage : "Something went wrong. Please try again." }, 502);
     }
-    return errorPage(e instanceof CalendlyError ? e.userMessage : "Something went wrong. Please try again.", 502);
+    if (path.startsWith("/b/")) return bookingErrorPage(e instanceof CalendlyError ? e.userMessage : null, 502);
+    return errorPage(e instanceof CalendlyError ? e.userMessage : "Please try again in a few minutes.", 502);
   }
 }
 
@@ -152,44 +170,26 @@ export async function handle(req: Request, env: Env, deps: Deps): Promise<Respon
 
 async function home(req: Request, env: Env, deps: Deps): Promise<Response> {
   const owner = await currentOwner(req, env, deps);
-  return page(
-    "Standing: recurring bookings for Calendly",
-    h`<h1>Let clients book the whole series at once</h1>
-<p>Calendly books one session at a time. If your clients come every week, you or they rebook again and again.
-Standing gives you one link where a client picks a weekly (or every-other-week) time and how many sessions,
-sees every date checked against your Calendly, and books them all. Calendly still sends the invites and reminders.</p>
-<div class="card">
-<ol>
-<li>Connect your Calendly account (Standing asks Calendly for permission; you can disconnect at any time).</li>
-<li>Choose which event types allow a series, and the most sessions in one go.</li>
-<li>Share the link with your regular clients.</li>
-</ol>
-<p>${owner ? h`<a class="button" href="/dashboard">Go to your links</a>` : h`<a class="button" href="/connect">Connect Calendly</a>`}</p>
-</div>
-<h2>Good to know</h2>
-<ul>
-<li>Free and open source. No ads, no tracking.</li>
-<li>Works with one-on-one event types: in person, phone, Zoom, Google Meet, Teams or no location. Paid event types aren't supported, because Calendly's booking API can't take payment.</li>
-<li>Calendly limits how many bookings an app can make: 5 a day on Calendly's Free plan, 100 a day on paid plans. Long series on the Free plan take several days to finish booking.</li>
-<li>Each session is a normal Calendly booking: it shows up in your calendar and can be rescheduled or canceled from Calendly's own emails.</li>
-</ul>`,
-  );
+  return page(HOME_TITLE, homeBody(owner !== null), { css: HOME_CSS, nav: HOME_NAV, wide: true });
 }
 
 function privacy(): Response {
   return page(
     "Privacy - Standing",
     h`<h1>Privacy</h1>
-<p>Standing stores only what it needs to book sessions.</p>
+<p class="muted small">Last updated December 18, 2026</p>
+<p>Standing is run by Thomas Sodon (<a href="mailto:contact@thomassodon.com">contact@thomassodon.com</a>). It stores only what it needs to book sessions.
+For what each Calendly permission is used for, see <a href="/#access">Access &amp; data</a> on the home page.</p>
 <h2>Owners (people who connect Calendly)</h2>
-<p>Your Calendly name, email, time zone and user ID, and the access tokens Calendly issues to Standing, encrypted.
-Disconnecting from your links page deletes all of it, your links and your clients' series, and asks Calendly to revoke the tokens.</p>
+<p>Your Calendly name, email, time zone and user ID. The access tokens Calendly issues to Standing, which are stored encrypted.
+Your links: which event type each one is for, and its settings.</p>
+<p>Disconnecting from your links page deletes all of it and your clients' series, and asks Calendly to revoke the tokens. ${DISCONNECT_EFFECTS}</p>
 <h2>Clients (people who book a series)</h2>
-<p>Your name, email, time zone, the answers you give to the owner's questions, the session times, and a reference to each Calendly booking.
+<p>Your name, email, time zone, the answers you give to the owner's questions, your phone number if the owner calls you, the session times, and a reference to each Calendly booking.
 They are sent to Calendly to make the bookings, and deleted from Standing 30 days after the last session in the series.</p>
 <h2>What Standing doesn't do</h2>
-<p>No ads, no analytics, no tracking cookies, no selling or sharing of data. The only cookie is a sign-in cookie for owners.
-Standing runs on Cloudflare, and bookings are made through Calendly; their own privacy policies apply to them.</p>
+<p>No ads, no analytics, no tracking cookies, no selling or sharing of data. The only cookies are for owner sign-in: one that keeps you signed in, and a short-lived one used while you connect Calendly.
+Standing runs on Cloudflare: the app on Cloudflare Workers, and the data above in a Cloudflare D1 database. Bookings are made through Calendly. Their own privacy policies apply to them.</p>
 <h2>Contact</h2>
 <p>Questions or deletion requests: <a href="mailto:contact@thomassodon.com">contact@thomassodon.com</a>.</p>`,
   );
@@ -310,7 +310,7 @@ ${blocked.length
     )}</ul>`
   : ""}
 <h2>Disconnect</h2>
-<p class="small muted">Deletes your links and your clients' series from Standing and asks Calendly to revoke access. Sessions already booked stay in Calendly.</p>
+<p class="small muted">Deletes your data, your links and your clients' series from Standing, and asks Calendly to revoke access. ${DISCONNECT_EFFECTS}</p>
 <form method="post" action="/dashboard/disconnect"><button class="danger">Disconnect Calendly and delete my data</button></form>`,
   );
 }
@@ -371,7 +371,7 @@ async function linkContext(
     client = await ownerClient(env, owner, deps);
   } catch (e) {
     if (e instanceof CalendlyError && e.status === 401) {
-      return { error: "This booking link isn't working right now: its owner needs to reconnect Calendly." };
+      return { error: "The person who shared this link needs to reconnect Calendly." };
     }
     throw e;
   }
@@ -391,7 +391,7 @@ async function linkContext(
 
 async function bookingPage(env: Env, deps: Deps, link: LinkRow): Promise<Response> {
   const ctx = await linkContext(env, deps, link);
-  if ("error" in ctx) return errorPage(ctx.error, 409);
+  if ("error" in ctx) return bookingErrorPage(ctx.error, 409);
   const et = ctx.eventType;
   const cfg = {
     linkId: link.id,
@@ -412,8 +412,9 @@ async function bookingPage(env: Env, deps: Deps, link: LinkRow): Promise<Respons
   return page(
     `${et.name ?? "Sessions"} with ${ctx.owner.name} - Standing`,
     h`<script type="application/json" id="cfg">${jsonForScript(cfg)}</script>
-<p class="muted small">Booking a series with</p>
+<p class="muted small">Book a series</p>
 <h1>${et.name ?? "Sessions"} with ${ctx.owner.name}</h1>
+<p class="muted small">${ctx.owner.name} uses <a href="/" target="_blank" rel="noopener">Standing<span class="sr"> (opens in a new tab)</span></a>, a free, independent tool, to let clients book a series of sessions in Calendly. Each session is a normal Calendly booking.</p>
 <p class="muted">${et.duration} minutes each. <span id="tz-note"></span></p>
 
 <section class="card" id="step-first"><h2>1. Pick the first session</h2>

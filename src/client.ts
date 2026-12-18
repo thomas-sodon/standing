@@ -8,6 +8,9 @@ export const CLIENT_SCRIPT = String.raw`
   var fmtDay = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric", timeZone: tz });
   var fmtTime = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", timeZone: tz });
   var fmtFull = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: tz });
+  // On small screens the date choices leave out the year, so each one fits its dropdown.
+  var narrow = window.matchMedia && window.matchMedia("(max-width:640px)").matches;
+  var fmtDate = narrow ? new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: tz }) : fmtFull;
   var state = { first: null, nextFrom: null, plan: null, checked: null, dayRows: {}, loaded: false };
 
   function $(id) { return document.getElementById(id); }
@@ -115,7 +118,7 @@ export const CLIENT_SCRIPT = String.raw`
       var choice;
       if (o.status === "available") {
         choice = el("select", { "data-i": String(i), "aria-label": "Session " + (i + 1) });
-        choice.appendChild(el("option", { value: o.start }, fmtFull.format(new Date(o.start))));
+        choice.appendChild(el("option", { value: o.start }, fmtDate.format(new Date(o.start))));
         choice.appendChild(el("option", { value: "" }, "Skip this week"));
         when.appendChild(choice);
         tr.appendChild(when);
@@ -123,9 +126,9 @@ export const CLIENT_SCRIPT = String.raw`
       } else {
         problems++;
         choice = el("select", { "data-i": String(i), "aria-label": "Session " + (i + 1) });
-        o.alternatives.forEach(function (a) { choice.appendChild(el("option", { value: a }, fmtFull.format(new Date(a)) + " (instead)")); });
+        o.alternatives.forEach(function (a) { choice.appendChild(el("option", { value: a }, fmtDate.format(new Date(a)) + " (instead)")); });
         choice.appendChild(el("option", { value: "" }, "Skip this week"));
-        when.appendChild(el("div", { class: "muted small" }, fmtFull.format(new Date(o.start))));
+        when.appendChild(el("div", { class: "muted small" }, fmtDate.format(new Date(o.start))));
         when.appendChild(choice);
         tr.appendChild(when);
         var why = o.status === "past" ? "In the past" : "Not open: " + (o.reasons.join(", ") || "unavailable");

@@ -4,7 +4,12 @@ import type { Slot } from "./plan";
 
 export const API = "https://api.calendly.com";
 export const AUTH = "https://auth.calendly.com";
-/** Scopes to tick when creating the OAuth app in Calendly's developer tools. */
+/**
+ * Scopes to tick when creating the OAuth app in Calendly's developer tools. authorizeUrl
+ * sends no scope, so Calendly's consent screen shows whatever the app was registered with.
+ * The home page (home.ts, #access) quotes that consent screen's three lines: if these
+ * scopes change, check the consent screen on the live host and update the page to match.
+ */
 export const SCOPES = "users:read event_types:read scheduled_events:read scheduled_events:write";
 
 export type Fetch = typeof fetch;

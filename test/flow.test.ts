@@ -609,3 +609,78 @@ describe("fixes from the second review", () => {
     expect(ownerRow().next_attempt_at).toBe(now + 60_000);
   });
 });
+
+describe("home page", () => {
+  it("says it's independent of Calendly and explains each permission", async () => {
+    const html = await (await call("/")).text();
+    expect(html).toContain("Standing is an independent app.</strong> It is not made by, endorsed by or affiliated with Calendly.");
+    expect(html).toContain('id="access"');
+    for (const scope of [
+      "Retrieve event type details and available times",
+      "View and manage scheduled events and invitees",
+      "Retrieve user information",
+    ]) {
+      expect(html).toContain(`<q>${scope}</q>`);
+    }
+    expect(html).toContain("Paid event types");
+    expect(html).toContain("5 a day on Calendly's Free plan, 100 a day on paid plans");
+    expect(html).not.toMatch(/<(script|link rel="stylesheet"|img|iframe)\b/);
+    expect(new TextEncoder().encode(html).length).toBeLessThan(40_000);
+  });
+
+  it("asks signed-out visitors to connect, and sends owners to their links", async () => {
+    const out = await (await call("/")).text();
+    expect(out).toContain('href="/connect"');
+    expect(out).not.toContain('href="/dashboard"');
+    await signIn();
+    const signedIn = await (await call("/")).text();
+    expect(signedIn).toContain('<a class="btn" href="/dashboard">Go to your links');
+    expect(signedIn).not.toContain('href="/connect"');
+  });
+});
+
+describe("trust copy matches the code", () => {
+  it("the home page quotes the consent screen for exactly these scopes", async () => {
+    // If this fails, check Calendly's consent screen on the live host and update home.ts (#access).
+    const { SCOPES } = await import("../src/calendly");
+    expect(SCOPES).toBe("users:read event_types:read scheduled_events:read scheduled_events:write");
+  });
+
+  it("lists everything stored, marks only the tokens encrypted, and says what disconnecting stops", async () => {
+    const html = await (await call("/")).text();
+    expect(html).toContain("time zone and user ID. The access tokens Calendly issues to Standing, stored <span class=\"lock\">encrypted</span>.");
+    expect(html).toContain("their phone number if you call them");
+    expect(html).toContain("a reference to each Calendly booking");
+    expect(html).toContain("Sessions still waiting to be booked won't be booked, and your clients' series pages stop working.");
+    const privacy = await (await call("/privacy")).text();
+    expect(privacy).toContain("Last updated");
+    expect(privacy).toContain("Standing is run by Thomas Sodon");
+    expect(privacy).toContain("your phone number if the owner calls you");
+    expect(privacy).toContain("Sessions still waiting to be booked won&#39;t be booked");
+  });
+
+  it("a broken booking link tells the client what to do, not the owner pitch", async () => {
+    await signIn();
+    const link = await makeLink();
+    jar.clear();
+    cal.tokens = { access: "revoked", refresh: "revoked" };
+    raw.prepare("UPDATE owners SET access_expires_at = 0").run();
+    const res = await call(`/b/${link}`);
+    expect(res.status).toBe(409);
+    const html = await res.text();
+    expect(html).toContain("<h1>This booking page isn't working right now</h1>");
+    expect(html).toContain("The person who shared this link needs to reconnect Calendly.");
+    expect(html).toContain("contact the person who sent you this link");
+    expect(html).not.toContain("Back to Standing");
+  });
+
+  it("the booking page says who uses Standing and that each session is a normal Calendly booking", async () => {
+    await signIn();
+    const link = await makeLink();
+    jar.clear();
+    const html = await (await call(`/b/${link}`)).text();
+    expect(html).toContain("<p class=\"muted small\">Book a series</p>");
+    expect(html).toMatch(/uses <a href="\/" target="_blank" rel="noopener">Standing/);
+    expect(html).toContain("Each session is a normal Calendly booking.");
+  });
+});

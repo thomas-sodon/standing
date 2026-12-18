@@ -9,7 +9,7 @@ Calendly books one session at a time. Coaches, tutors, trainers and therapists w
 3. sees every date checked against the owner's calendar, with other times that same day offered for any date that's taken,
 4. enters their details once and books them all.
 
-Each session is a normal Calendly booking. Calendly still sends the invites, reminders and reschedule or cancel links, and the sessions show up on the owner's calendar like any other.
+Each session is a normal Calendly booking. Calendly still sends its own invite email for each session, with links to reschedule or cancel it, and the sessions show up on the owner's calendar like any other.
 
 **Use it:** https://standing.thomassodon.com (free, no sign-up beyond connecting Calendly).
 
