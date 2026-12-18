@@ -198,6 +198,11 @@ Standing runs on Cloudflare, and bookings are made through Calendly; their own p
 // ---------- Owner sign-in ----------
 
 async function connect(env: Env, deps: Deps): Promise<Response> {
+  // A missing setting would send "client_id=undefined" to Calendly, which shows a
+  // confusing error on Calendly's side. Say so here instead.
+  if (!env.CALENDLY_CLIENT_ID || !env.CALENDLY_CLIENT_SECRET || !env.SESSION_SECRET || !env.TOKEN_KEY) {
+    return errorPage("Standing isn't fully set up yet. Please try again in a few minutes.", 503);
+  }
   const { verifier, challenge } = await pkcePair();
   const state = randomId(16);
   const value = await sign(env.SESSION_SECRET, `${state}.${verifier}`, 600, deps.now());

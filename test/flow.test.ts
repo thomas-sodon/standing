@@ -104,6 +104,13 @@ describe("owner sign-in and links", () => {
     expect(page).toContain("Coach Casey");
   });
 
+  it("refuses to start sign-in when a setting is missing, instead of sending it to Calendly", async () => {
+    env = { ...env, CALENDLY_CLIENT_ID: "" };
+    const res = await call("/connect");
+    expect(res.status).toBe(503);
+    expect(res.headers.get("Location")).toBeNull();
+  });
+
   it("rejects a callback with the wrong state or no sign-in cookie", async () => {
     await call("/connect");
     expect((await call("/oauth/callback?code=good-code&state=wrong")).status).toBe(400);
