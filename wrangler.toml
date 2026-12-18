@@ -1,0 +1,22 @@
+name = "standing"
+main = "src/worker.ts"
+compatibility_date = "2026-12-01"
+
+# Every minute: finish booking long series within Calendly's rate limits.
+[triggers]
+crons = ["* * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "standing"
+# Replace with the real id from `wrangler d1 create standing` before deploying.
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[vars]
+# Public base URL of the app, no trailing slash.
+BASE_URL = "http://localhost:8787"
+
+# Secrets (set with `wrangler secret put NAME`, or in .dev.vars locally):
+#   CALENDLY_CLIENT_ID, CALENDLY_CLIENT_SECRET
+#   TOKEN_KEY       32 random bytes, base64 (encrypts stored Calendly tokens)
+#   SESSION_SECRET  32 random bytes, base64 (signs cookies)
