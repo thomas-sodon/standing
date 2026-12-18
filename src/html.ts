@@ -98,11 +98,23 @@ export interface PageOptions {
   description?: string;
 }
 
+let baseUrl = "";
+/** Set once per request from env.BASE_URL, so link previews can use absolute URLs. */
+export function setBaseUrl(url: string): void {
+  baseUrl = url.replace(/\/+$/, "");
+}
+
 export function page(title: string, body: Raw, opts: PageOptions = {}): Response {
+  const description = opts.description ?? DESCRIPTION;
   const layout = opts.wide ? "wide" : "narrow";
   const html = h`<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${title}</title><meta name="description" content="${opts.description ?? DESCRIPTION}">
+<title>${title}</title><meta name="description" content="${description}">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Standing">
+<meta property="og:title" content="${title}"><meta property="og:description" content="${description}">
+${baseUrl ? h`<meta property="og:image" content="${baseUrl}/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Standing: a client's six weekly dates, each checked and open.">` : ""}
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="${FAVICON}">
 <style>${raw(CSS)}${raw(opts.css ?? "")}</style></head>
 <body class="${layout}"><a class="skip" href="#main">Skip to content</a>

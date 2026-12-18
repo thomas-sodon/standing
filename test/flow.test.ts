@@ -616,6 +616,21 @@ describe("home page", () => {
     expect(res.headers.get("Cache-Control")).toContain("no-transform");
   });
 
+  it("has link-preview tags with an absolute image URL", async () => {
+    const html = await (await call("/")).text();
+    expect(html).toContain('<meta property="og:title" content="Standing: book a weekly series in Calendly, all at once">');
+    expect(html).toMatch(/<meta property="og:image" content="https?:\/\/[^"]+\/og\.png">/);
+    expect(html).toContain('<meta name="twitter:card" content="summary_large_image">');
+  });
+
+  it("answers HEAD on public pages without a body, and refuses it elsewhere", async () => {
+    const res = await call("/", { method: "HEAD" });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toContain("text/html");
+    expect(await res.text()).toBe("");
+    expect((await call("/connect", { method: "HEAD" })).status).toBe(405);
+  });
+
   it("says it's independent of Calendly and explains each permission", async () => {
     const html = await (await call("/")).text();
     expect(html).toContain("Standing is an independent app.</strong> It is not made by, endorsed by or affiliated with Calendly.");

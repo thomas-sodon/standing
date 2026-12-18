@@ -21,7 +21,7 @@ import {
   type OwnerRow,
 } from "./db";
 import { bookingTemplate, eligibility, enabledQuestions, locationChoices } from "./eventtypes";
-import { h, jsonForScript, page, raw, type Raw } from "./html";
+import { h, jsonForScript, page, raw, setBaseUrl, type Raw } from "./html";
 import { DISCONNECT_EFFECTS, HOME_CSS, HOME_NAV, HOME_TITLE, homeBody } from "./home";
 import { availabilityWindows, classify, markHeld, validateChoice, type Slot } from "./plan";
 import { isValidTimeZone, iso, localDate, seriesStarts } from "./time";
@@ -127,6 +127,15 @@ async function readJson(req: Request): Promise<Record<string, unknown> | null> {
 }
 
 export async function handle(req: Request, env: Env, deps: Deps): Promise<Response> {
+  setBaseUrl(env.BASE_URL);
+  // Link checkers and preview fetchers send HEAD. Answer it for the public pages only,
+  // like GET without the body; other routes have side effects or need a session.
+  if (req.method === "HEAD") {
+    const p = new URL(req.url).pathname;
+    if (p !== "/" && p !== "/privacy") return new Response(null, { status: 405, headers: { Allow: "GET" } });
+    const res = await handle(new Request(req.url, { method: "GET", headers: req.headers }), env, deps);
+    return new Response(null, { status: res.status, headers: res.headers });
+  }
   const url = new URL(req.url);
   const path = url.pathname;
   const method = req.method;

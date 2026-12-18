@@ -6,6 +6,10 @@ compatibility_date = "2026-12-01"
 routes = [{ pattern = "standing.thomassodon.com", custom_domain = true }]
 
 # Every minute: finish booking long series within Calendly's rate limits.
+# Static files (the link-preview image). Everything else goes to the Worker.
+[assets]
+directory = "./public"
+
 [triggers]
 crons = ["* * * * *"]
 
