@@ -33,6 +33,13 @@ Calendly limits how many bookings an app can make for one user: **5 a day on the
 
 Before booking, Standing re-checks every chosen time against Calendly. If someone else takes a time in between, that one session is marked "not booked" and the rest go ahead.
 
+## Known limits
+
+- Anyone with a link can book under any name and email address, just as on a Calendly booking page; Calendly then emails that address. Standing doesn't confirm the email first. The caps above limit how much one link can take in a day.
+- If a Worker stops between Calendly renewing an owner's sign-in and Standing saving the new tokens, the owner has to reconnect. Calendly's refresh tokens work only once, so Standing can't recover them.
+- If Calendly times out or errors while booking a session, that session is marked for the client to check rather than retried, because it may have been booked.
+- Not yet tested against the real Calendly API: only against a fake that follows Calendly's documentation.
+
 ## Privacy
 
 Standing keeps the owner's Calendly name, email, time zone and tokens (encrypted), and each client's details until 30 days after their last session. No ads, analytics or tracking cookies. Disconnecting deletes the owner's data and asks Calendly to revoke access. The full policy is at `/privacy`.
