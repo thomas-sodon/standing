@@ -37,6 +37,7 @@ Before booking, Standing re-checks every chosen time against Calendly. If someon
 
 - Anyone with a link can book under any name and email address, just as on a Calendly booking page; Calendly then emails that address. Standing doesn't confirm the email first. The caps above limit how much one link can take in a day.
 - If a Worker stops between Calendly renewing an owner's sign-in and Standing saving the new tokens, the owner has to reconnect. Calendly's refresh tokens work only once, so Standing can't recover them.
+- Calendly's API doesn't show an event type's buffer times or daily limits, so two clients' queued series can still collide there. Calendly makes the final check, and only the clashing session is marked "not booked".
 - If Calendly times out or errors while booking a session, that session is marked for the client to check rather than retried, because it may have been booked.
 - Not yet tested against the real Calendly API: only against a fake that follows Calendly's documentation.
 
