@@ -75,7 +75,7 @@ You need Node 20 or later, a Cloudflare account and a Calendly account.
 3. `cp .dev.vars.example .dev.vars` and fill it in. Generate `TOKEN_KEY` and `SESSION_SECRET` with the command in that file.
 4. `npm run db:init:local`, then `npm run dev`, and open http://localhost:8787.
 
-To deploy: `npx wrangler d1 create standing`, put the database id in `wrangler.toml`, run `npx wrangler d1 execute standing --remote --file=schema.sql`, set `BASE_URL` to your https address, add the four secrets with `npx wrangler secret put`, and run `npm run deploy`. Use a Production OAuth app whose redirect URL matches `BASE_URL`.
+To deploy: `npx wrangler d1 create standing`, put the database id in `wrangler.toml`, run `npx wrangler d1 execute standing --remote --file=schema.sql`, set `BASE_URL` and `routes` in `wrangler.toml` to your own address (they point at the hosted copy), add the four secrets with `npx wrangler secret put`, and run `npm run deploy`. Use a Production OAuth app whose redirect URL matches `BASE_URL`.
 
 ## Tests
 

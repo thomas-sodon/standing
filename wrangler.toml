@@ -2,6 +2,9 @@ name = "standing"
 main = "src/worker.ts"
 compatibility_date = "2026-12-01"
 
+# The hosted copy lives at standing.thomassodon.com. Running your own? Change or remove this.
+routes = [{ pattern = "standing.thomassodon.com", custom_domain = true }]
+
 # Every minute: finish booking long series within Calendly's rate limits.
 [triggers]
 crons = ["* * * * *"]
@@ -9,12 +12,13 @@ crons = ["* * * * *"]
 [[d1_databases]]
 binding = "DB"
 database_name = "standing"
-# Replace with the real id from `wrangler d1 create standing` before deploying.
-database_id = "00000000-0000-0000-0000-000000000000"
+# The hosted copy's database. Running your own? Use the id from `wrangler d1 create standing`.
+database_id = "4a0117c8-e912-4304-9480-3d567fa924a8"
 
 [vars]
-# Public base URL of the app, no trailing slash.
-BASE_URL = "http://localhost:8787"
+# Public base URL of the app, no trailing slash. For local work, .dev.vars sets
+# BASE_URL=http://localhost:8787, which overrides this.
+BASE_URL = "https://standing.thomassodon.com"
 
 # Secrets (set with `wrangler secret put NAME`, or in .dev.vars locally):
 #   CALENDLY_CLIENT_ID, CALENDLY_CLIENT_SECRET
