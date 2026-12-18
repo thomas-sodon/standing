@@ -113,7 +113,9 @@ async function parse(res: Response): Promise<unknown> {
 async function check<T>(res: Response): Promise<T> {
   const body = await parse(res);
   if (!res.ok) {
-    const ra = res.headers.get("Retry-After") ?? res.headers.get("X-RateLimit-Reset");
+    // Only Retry-After: X-RateLimit-Reset describes the general API limit, not the
+    // hourly and daily booking limits, so it can't say when booking works again.
+    const ra = res.headers.get("Retry-After");
     throw new CalendlyError(res.status, body, ra && /^\d+$/.test(ra) ? Number(ra) : null);
   }
   return body as T;
@@ -144,6 +146,8 @@ async function tokenRequest(
       Authorization: `Basic ${btoa(`${clientId}:${clientSecret}`)}`,
     },
     body: new URLSearchParams(form),
+    // Well under the 60-second refresh lock in db.ts, so a slow refresh can't overlap another.
+    signal: AbortSignal.timeout(15_000),
   });
   return check<Token>(res);
 }
@@ -195,6 +199,7 @@ export class Calendly {
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const res = await this.fetchImpl(path.startsWith("http") ? path : `${API}${path}`, {
+      signal: AbortSignal.timeout(20_000),
       ...init,
       headers: {
         Authorization: `Bearer ${this.token}`,

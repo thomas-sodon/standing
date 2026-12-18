@@ -9,6 +9,7 @@ import {
   countRecentSeries,
   deleteOwner,
   getLink,
+  heldRanges,
   getOwner,
   getSeries,
   listLinks,
@@ -21,8 +22,8 @@ import {
 } from "./db";
 import { bookingTemplate, eligibility, enabledQuestions, locationChoices } from "./eventtypes";
 import { h, jsonForScript, page, raw, type Raw } from "./html";
-import { availabilityWindows, classify, validateChoice, type Slot } from "./plan";
-import { isValidTimeZone, seriesStarts } from "./time";
+import { availabilityWindows, classify, markHeld, validateChoice, type Slot } from "./plan";
+import { isValidTimeZone, iso, localDate, seriesStarts } from "./time";
 import { bookPendingForOwner } from "./booker";
 
 export interface Deps {
@@ -70,10 +71,15 @@ function readCookie(req: Request, name: string): string | undefined {
   return undefined;
 }
 
-/** Forms must come from our own pages. */
+/**
+ * Forms must come from our own pages. Browsers send the Origin header on POSTs; some
+ * send "null" under strict referrer policies, in which case Sec-Fetch-Site (which page
+ * scripts can't set) says whether the request came from our own site.
+ */
 function sameOrigin(req: Request, env: Env): boolean {
   const origin = req.headers.get("Origin");
-  return origin !== null && origin === new URL(env.BASE_URL).origin;
+  if (origin === new URL(env.BASE_URL).origin) return true;
+  return (origin === null || origin === "null") && req.headers.get("Sec-Fetch-Site") === "same-origin";
 }
 
 async function currentOwner(req: Request, env: Env, deps: Deps): Promise<OwnerRow | null> {
@@ -347,7 +353,12 @@ interface LinkContext {
   eventType: EventType;
 }
 
-async function linkContext(env: Env, deps: Deps, link: LinkRow): Promise<LinkContext | { error: string }> {
+async function linkContext(
+  env: Env,
+  deps: Deps,
+  link: LinkRow,
+  opts: { freshTimezone?: boolean } = {},
+): Promise<LinkContext | { error: string }> {
   const owner = await getOwner(env, link.owner_id);
   if (!owner) return { error: "This booking link doesn't exist or has been turned off." };
   let client: Calendly;
@@ -362,6 +373,14 @@ async function linkContext(env: Env, deps: Deps, link: LinkRow): Promise<LinkCon
   const eventType = await client.eventType(link.event_type_uri);
   const problem = eligibility(eventType);
   if (problem) return { error: `This booking link can't take bookings right now. ${problem}` };
+  if (opts.freshTimezone) {
+    // Series repeat in the owner's zone, so use the one Calendly has now.
+    const me = await client.me();
+    if (me.timezone && me.timezone !== owner.timezone && isValidTimeZone(me.timezone)) {
+      await env.DB.prepare("UPDATE owners SET timezone = ?, updated_at = ? WHERE id = ?").bind(me.timezone, deps.now(), owner.id).run();
+      owner.timezone = me.timezone;
+    }
+  }
   return { owner, client, eventType };
 }
 
@@ -423,10 +442,19 @@ Standing keeps your details only until 30 days after the last session. <a href="
   );
 }
 
-async function fetchSlots(ctx: LinkContext, windows: Array<[number, number]>, withReasons: boolean): Promise<Slot[]> {
+/** Calendly's availability, with times other clients have queued marked as taken. */
+async function fetchSlots(
+  env: Env,
+  ctx: LinkContext,
+  windows: Array<[number, number]>,
+  withReasons: boolean,
+): Promise<Slot[]> {
   const out: Slot[] = [];
   for (const [from, to] of windows) {
-    out.push(...(await ctx.client.availableTimes(ctx.eventType.uri, from, to, withReasons)));
+    const found = await ctx.client.availableTimes(ctx.eventType.uri, from, to, withReasons);
+    const durationMs = (ctx.eventType.duration || 1) * 60_000;
+    const held = await heldRanges(env, ctx.owner.id, from, to + durationMs);
+    out.push(...markHeld(found, held, durationMs));
   }
   return out;
 }
@@ -439,7 +467,7 @@ async function slots(env: Env, deps: Deps, link: LinkRow, url: URL): Promise<Res
   const from = Number.isFinite(requested) ? Math.max(requested, now + 60_000) : now + 60_000;
   if (from > now + LIMITS.horizonDays * DAY) return json({ slots: [], nextFrom: null });
   const to = from + LIMITS.slotDays * DAY;
-  const found = (await ctx.client.availableTimes(ctx.eventType.uri, from, to, false)).filter((s) => s.available);
+  const found = (await fetchSlots(env, ctx, [[from, to]], false)).filter((s) => s.available);
   return json({ slots: found.map((s) => new Date(s.startMs).toISOString()), nextFrom: new Date(to).toISOString() });
 }
 
@@ -458,12 +486,12 @@ async function check(req: Request, env: Env, deps: Deps, link: LinkRow): Promise
   if (!body) return json({ error: "Bad request." }, 400);
   const parsed = parseSeriesRequest(body, link);
   if (typeof parsed === "string") return json({ error: parsed }, 400);
-  const ctx = await linkContext(env, deps, link);
+  const ctx = await linkContext(env, deps, link, { freshTimezone: true });
   if ("error" in ctx) return json({ error: ctx.error }, 409);
   const now = deps.now();
   if (parsed.first <= now) return json({ error: "That time has passed. Pick another first session." }, 400);
   const starts = seriesStarts(parsed.first, ctx.owner.timezone, parsed.interval, parsed.count);
-  const found = await fetchSlots(ctx, availabilityWindows(starts, now), true);
+  const found = await fetchSlots(env, ctx, availabilityWindows(starts, now), true);
   const occurrences = classify(starts, found, ctx.owner.timezone, now);
   return json({
     occurrences: occurrences.map((o) => ({
@@ -479,9 +507,11 @@ async function book(req: Request, env: Env, deps: Deps, link: LinkRow): Promise<
   const body = await readJson(req);
   if (!body) return json({ error: "Bad request." }, 400);
   const now = deps.now();
+  const series = parseSeriesRequest(body, link);
+  if (typeof series === "string") return json({ error: series }, 400);
   const rawStarts = Array.isArray(body.starts) ? body.starts : [];
   if (rawStarts.length === 0) return json({ error: "Choose at least one session." }, 400);
-  if (rawStarts.length > link.max_sessions) return json({ error: `At most ${link.max_sessions} sessions.` }, 400);
+  if (rawStarts.length > series.count) return json({ error: `At most ${series.count} sessions.` }, 400);
   const starts = rawStarts.map((s) => Date.parse(String(s)));
   if (starts.some((s) => !Number.isFinite(s))) return json({ error: "Bad session time." }, 400);
   const timezone = String(body.timezone ?? "");
@@ -494,8 +524,23 @@ async function book(req: Request, env: Env, deps: Deps, link: LinkRow): Promise<
     return json({ error: "Too many bookings are waiting for this owner. Please try again later." }, 429);
   }
 
-  const ctx = await linkContext(env, deps, link);
+  const ctx = await linkContext(env, deps, link, { freshTimezone: true });
   if ("error" in ctx) return json({ error: ctx.error }, 409);
+
+  // Each session must fall on its own date of the series the client checked: one per
+  // week (or other week), at the planned time or another time that same day.
+  const planned = seriesStarts(series.first, ctx.owner.timezone, series.interval, series.count).map((t) =>
+    localDate(t, ctx.owner.timezone),
+  );
+  const usedDates = new Set<string>();
+  for (const t of starts) {
+    const d = localDate(t, ctx.owner.timezone);
+    if (!planned.includes(d) || usedDates.has(d)) {
+      return json({ error: "The sessions don't match the dates checked. Check the dates again." }, 400);
+    }
+    usedDates.add(d);
+  }
+
   const built = bookingTemplate(ctx.eventType, {
     name: String(body.name ?? ""),
     email: String(body.email ?? ""),
@@ -510,16 +555,27 @@ async function book(req: Request, env: Env, deps: Deps, link: LinkRow): Promise<
   if ("error" in built) return json({ error: built.error }, 400);
 
   // Re-check every chosen time against Calendly right before queueing it.
-  const found = await fetchSlots(ctx, availabilityWindows(starts, now), false);
+  const found = await fetchSlots(env, ctx, availabilityWindows(starts, now), false);
   const problem = validateChoice(starts, found, now);
   if (problem) return json({ error: problem }, 409);
 
   const seriesId = randomId(12);
   const manageKey = randomId(18);
   const sorted = [...starts].sort((a, b) => a - b);
+  const isoStarts = sorted.map(iso);
+  const durationMs = (ctx.eventType.duration || 1) * 60_000;
+  const isoEnds = sorted.map((t) => iso(t + durationMs));
+  // One transaction: the series row is only written if the limits still hold and no
+  // other client has queued any of these exact times since the check above; the
+  // sessions are only written if the series row was.
   const statements = [
     env.DB.prepare(
-      "INSERT INTO series (id, link_id, owner_id, manage_hash, invitee_name, invitee_email, invitee_timezone, request_json, created_at, purge_after) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      `INSERT INTO series (id, link_id, owner_id, manage_hash, invitee_name, invitee_email, invitee_timezone, request_json, created_at, purge_after)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+       WHERE (SELECT COUNT(*) FROM series WHERE link_id = ? AND created_at > ?) < ?
+         AND (SELECT COUNT(*) FROM bookings WHERE owner_id = ? AND status = 'pending') + ? <= ?
+         AND NOT EXISTS (SELECT 1 FROM bookings WHERE owner_id = ? AND status IN ('pending', 'booking')
+                         AND (${isoStarts.map(() => "(start_time < ? AND end_time > ?)").join(" OR ")}))`,
     ).bind(
       seriesId,
       link.id,
@@ -531,14 +587,26 @@ async function book(req: Request, env: Env, deps: Deps, link: LinkRow): Promise<
       JSON.stringify(built.template),
       now,
       sorted[sorted.length - 1]! + 30 * DAY,
+      link.id,
+      now - DAY,
+      LIMITS.seriesPerLinkPerDay,
+      link.owner_id,
+      sorted.length,
+      LIMITS.pendingPerOwner,
+      link.owner_id,
+      ...isoStarts.flatMap((s, i) => [isoEnds[i]!, s]),
     ),
-    ...sorted.map((t) =>
+    ...isoStarts.map((t, i) =>
       env.DB.prepare(
-        "INSERT INTO bookings (id, series_id, owner_id, start_time, status, attempts, updated_at) VALUES (?, ?, ?, ?, 'pending', 0, ?)",
-      ).bind(randomId(12), seriesId, link.owner_id, new Date(t).toISOString().replace(".000Z", "Z"), now),
+        `INSERT INTO bookings (id, series_id, owner_id, start_time, end_time, status, attempts, updated_at)
+         SELECT ?, ?, ?, ?, ?, 'pending', 0, ? WHERE EXISTS (SELECT 1 FROM series WHERE id = ?)`,
+      ).bind(randomId(12), seriesId, link.owner_id, t, isoEnds[i]!, now, seriesId),
     ),
   ];
   await env.DB.batch(statements);
+  if (!(await getSeries(env, seriesId))) {
+    return json({ error: "Someone else just booked one of these times, or this link is busy. Check the dates again." }, 409);
+  }
   deps.waitUntil(
     bookPendingForOwner(env, link.owner_id, deps.fetch, now).catch((e) =>
       console.error("immediate booking failed", e instanceof Error ? e.message : e),
@@ -613,13 +681,14 @@ async function cancelSeries(req: Request, env: Env, deps: Deps, id: string): Pro
   if (!series) return notFound();
   const owner = await getOwner(env, series.owner_id);
   const now = deps.now();
+  // In one transaction: mark the series (the booking job then skips it, and cancels any
+  // session it was booking at this moment as soon as Calendly confirms it) and stop every
+  // session that's still waiting.
+  await env.DB.batch([
+    env.DB.prepare("UPDATE series SET canceled_at = ? WHERE id = ? AND canceled_at IS NULL").bind(now, id),
+    env.DB.prepare("UPDATE bookings SET status = 'canceled', updated_at = ? WHERE series_id = ? AND status = 'pending'").bind(now, id),
+  ]);
   const bookings = (await seriesBookings(env, id)).filter((b) => Date.parse(b.start_time) > now);
-  // Stop anything not yet booked first, so the background job can't book it after we cancel.
-  for (const b of bookings.filter((x) => x.status === "pending")) {
-    await env.DB.prepare("UPDATE bookings SET status = 'canceled', updated_at = ? WHERE id = ? AND status = 'pending'")
-      .bind(now, b.id)
-      .run();
-  }
   const booked = bookings.filter((b) => b.status === "booked" && b.event_uri);
   if (owner && booked.length) {
     const client = await ownerClient(env, owner, deps);

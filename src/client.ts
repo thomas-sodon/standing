@@ -8,7 +8,7 @@ export const CLIENT_SCRIPT = String.raw`
   var fmtDay = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric", timeZone: tz });
   var fmtTime = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", timeZone: tz });
   var fmtFull = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: tz });
-  var state = { first: null, nextFrom: null, plan: null };
+  var state = { first: null, nextFrom: null, plan: null, checked: null, dayRows: {}, loaded: false };
 
   function $(id) { return document.getElementById(id); }
   function el(tag, attrs, text) {
@@ -37,33 +37,37 @@ export const CLIENT_SCRIPT = String.raw`
     $("more").disabled = true;
     api("/slots" + (from ? "?from=" + encodeURIComponent(from) : "")).then(function (j) {
       var box = $("slots");
-      if (!from) box.textContent = "";
-      var byDay = {};
-      var order = [];
+      if (!state.loaded) { box.textContent = ""; state.loaded = true; }
       j.slots.forEach(function (s) {
+        // A day can straddle two pages of results: keep adding to its row.
         var d = fmtDay.format(new Date(s));
-        if (!byDay[d]) { byDay[d] = []; order.push(d); }
-        byDay[d].push(s);
-      });
-      order.forEach(function (d) {
-        box.appendChild(el("h3", { class: "small" }, d));
-        var row = el("div", { class: "slots" });
-        byDay[d].forEach(function (s) {
-          var b = el("button", { type: "button", "data-start": s }, fmtTime.format(new Date(s)));
-          b.addEventListener("click", function () { pickFirst(s, b); });
-          row.appendChild(b);
-        });
-        box.appendChild(row);
+        var row = state.dayRows[d];
+        if (!row) {
+          box.appendChild(el("h3", { class: "small" }, d));
+          row = el("div", { class: "slots" });
+          box.appendChild(row);
+          state.dayRows[d] = row;
+        }
+        var b = el("button", { type: "button", "data-start": s }, fmtTime.format(new Date(s)));
+        b.addEventListener("click", function () { pickFirst(s, b); });
+        row.appendChild(b);
       });
       if (j.slots.length === 0 && !from) box.appendChild(el("p", { class: "muted" }, "No open times in the next two weeks."));
       state.nextFrom = j.nextFrom;
+      $("more").textContent = "Show later dates";
       $("more").disabled = !j.nextFrom;
-    }).catch(function (e) { error("slots-error", e.message); $("more").disabled = false; });
+    }).catch(function (e) {
+      error("slots-error", e.message);
+      if (!state.loaded) { $("slots").textContent = ""; $("more").textContent = "Try again"; }
+      $("more").disabled = false;
+    });
   }
-  $("more").addEventListener("click", function () { if (state.nextFrom) loadSlots(state.nextFrom); });
+  // Before anything has loaded, the button retries the first page.
+  $("more").addEventListener("click", function () { loadSlots(state.loaded ? state.nextFrom : null); });
 
   function pickFirst(s, btn) {
     state.first = s;
+    state.checkSeq = (state.checkSeq || 0) + 1;
     Array.prototype.forEach.call(document.querySelectorAll(".slots button"), function (b) { b.classList.remove("on"); });
     btn.classList.add("on");
     $("first-label").textContent = fmtFull.format(new Date(s));
@@ -77,13 +81,22 @@ export const CLIENT_SCRIPT = String.raw`
   for (var n = 2; n <= cfg.maxSessions; n++) count.appendChild(el("option", { value: String(n) }, String(n) + " sessions"));
   count.value = String(Math.min(8, cfg.maxSessions));
   if (!cfg.allowBiweekly) $("interval-2-row").hidden = true;
+  // Changing how often or how many means the dates shown no longer apply.
+  function staleDates() { state.checkSeq = (state.checkSeq || 0) + 1; show("step-dates", false); show("step-details", false); }
+  count.addEventListener("change", staleDates);
+  Array.prototype.forEach.call(document.querySelectorAll("input[name=interval]"), function (r) { r.addEventListener("change", staleDates); });
 
   $("check").addEventListener("click", function () {
     error("check-error");
     $("check").disabled = true;
     var interval = document.querySelector("input[name=interval]:checked").value;
-    api("/check", { first: state.first, interval: Number(interval), count: Number(count.value) }).then(function (j) {
+    var request = { first: state.first, interval: Number(interval), count: Number(count.value) };
+    var seq = state.checkSeq = (state.checkSeq || 0) + 1;
+    api("/check", request).then(function (j) {
+      // Ignore an answer for choices the client has since changed.
+      if (seq !== state.checkSeq) return;
       state.plan = j.occurrences;
+      state.checked = request;
       renderPlan();
       show("step-dates", true);
       show("step-details", true);
@@ -199,6 +212,9 @@ export const CLIENT_SCRIPT = String.raw`
       locationIndex: l ? l.index : null,
       locationInput: l && l.ask ? $("loc-input").value : null,
       answers: answers,
+      first: state.checked.first,
+      interval: state.checked.interval,
+      count: state.checked.count,
       starts: chosen()
     }).then(function (j) {
       window.location.href = j.manageUrl;

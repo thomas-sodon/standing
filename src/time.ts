@@ -63,18 +63,24 @@ export function offsetMinutes(utcMs: number, timeZone: string): number {
  * The instant at which the zone's clock shows these parts. A time skipped by a
  * daylight-saving jump moves forward by the size of the jump, like most calendars.
  */
-export function fromLocal(local: LocalParts, timeZone: string): number {
+export function fromLocal(local: LocalParts, timeZone: string, preferOffset?: number): number {
   const guess = Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute);
-  const a = guess - offsetMinutes(guess, timeZone) * 60000;
-  const b = guess - offsetMinutes(a, timeZone) * 60000;
-  const matches = [a, b].filter((t) => {
+  const DAY = 86400000;
+  // The zone's offsets either side of any change that day.
+  const before = offsetMinutes(guess - DAY, timeZone);
+  const offsets = new Set([before, offsetMinutes(guess, timeZone), offsetMinutes(guess + DAY, timeZone)]);
+  const matches = [...offsets].map((o) => guess - o * 60000).filter((t) => {
     const l = toLocal(t, timeZone);
     return l.year === local.year && l.month === local.month && l.day === local.day && l.hour === local.hour && l.minute === local.minute;
   });
   // A clock time that happens twice (autumn) means the first one; one that never
   // happens (spring gap) moves forward past the jump.
+  if (preferOffset !== undefined) {
+    const same = matches.find((t) => offsetMinutes(t, timeZone) === preferOffset);
+    if (same !== undefined) return same;
+  }
   if (matches.length > 0) return Math.min(...matches);
-  return Math.max(a, b);
+  return guess - before * 60000;
 }
 
 /** Same day of the week and clock time, every `intervalWeeks` weeks, `count` times. */
@@ -85,8 +91,11 @@ export function seriesStarts(
   count: number,
 ): number[] {
   const first = toLocal(firstUtcMs, timeZone);
-  const out: number[] = [];
-  for (let k = 0; k < count; k++) {
+  // If the first session is the second of a repeated autumn hour, later weeks that also
+  // repeat that hour use the same side of the change.
+  const firstOffset = offsetMinutes(firstUtcMs, timeZone);
+  const out: number[] = [firstUtcMs];
+  for (let k = 1; k < count; k++) {
     const day = new Date(Date.UTC(first.year, first.month - 1, first.day + 7 * intervalWeeks * k));
     out.push(
       fromLocal(
@@ -98,6 +107,7 @@ export function seriesStarts(
           minute: first.minute,
         },
         timeZone,
+        firstOffset,
       ),
     );
   }

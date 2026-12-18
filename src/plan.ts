@@ -52,6 +52,8 @@ export function describeReason(code: string): string {
       return "the day is already full";
     case "HOLIDAY":
       return "a holiday or day off";
+    case "HELD":
+      return "another client is already booking this time";
     default:
       return code.toLowerCase().replace(/_/g, " ");
   }
@@ -102,6 +104,16 @@ export function classify(
             .slice(0, maxAlternatives);
     return { index, startMs, status, reasons, alternatives };
   });
+}
+
+/** Mark open slots that overlap a session another client has queued as taken. */
+export function markHeld(slots: Slot[], held: Array<{ startMs: number; endMs: number }>, durationMs: number): Slot[] {
+  if (held.length === 0) return slots;
+  return slots.map((s) =>
+    s.available && held.some((h) => h.startMs < s.startMs + durationMs && s.startMs < h.endMs)
+      ? { ...s, available: false, reasons: ["HELD"] }
+      : s,
+  );
 }
 
 /** The client's final choice must be open times, in the future, with no repeats. */

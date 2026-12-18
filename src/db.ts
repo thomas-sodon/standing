@@ -1,5 +1,6 @@
 // Database access. Uses only the D1 methods that the test shim also provides.
 
+import { iso } from "./time";
 import { decrypt, encrypt } from "./crypto";
 import { CalendlyError, refreshToken, type Fetch, type Token } from "./calendly";
 
@@ -22,6 +23,8 @@ export interface OwnerRow {
   refresh_enc: string;
   access_expires_at: number;
   next_attempt_at: number;
+  rate_backoff: number;
+  refresh_lock_until: number;
 }
 
 export interface LinkRow {
@@ -46,6 +49,7 @@ export interface SeriesRow {
   request_json: string;
   created_at: number;
   purge_after: number;
+  canceled_at: number | null;
 }
 
 export interface BookingRow {
@@ -53,6 +57,7 @@ export interface BookingRow {
   series_id: string;
   owner_id: string;
   start_time: string;
+  end_time: string;
   status: "pending" | "booking" | "booked" | "failed" | "canceled";
   event_uri: string | null;
   invitee_uri: string | null;
@@ -94,15 +99,38 @@ export function getOwner(env: Env, id: string): Promise<OwnerRow | null> {
   return env.DB.prepare("SELECT * FROM owners WHERE id = ?").bind(id).first<OwnerRow>();
 }
 
-/** A usable access token, refreshing it (and saving the new pair) when it is about to expire. */
+/**
+ * A usable access token, refreshing it (and saving the new pair) when it is about to
+ * expire. Calendly's refresh tokens work once, so only one request refreshes at a time;
+ * any other waits for the new token instead of spending the old one.
+ */
 export async function accessToken(env: Env, owner: OwnerRow, fetchImpl: Fetch, nowMs: number): Promise<string> {
   if (owner.access_expires_at - nowMs > 5 * 60 * 1000) return decrypt(env.TOKEN_KEY, owner.access_enc);
+  // The lock uses the real clock: callers like the booking job pass a time from the
+  // start of their run, which can be minutes old by now.
+  const lockUntil = Date.now() + 60_000;
+  const claim = await env.DB.prepare(
+    "UPDATE owners SET refresh_lock_until = ? WHERE id = ? AND refresh_enc = ? AND refresh_lock_until < ?",
+  )
+    .bind(lockUntil, owner.id, owner.refresh_enc, Date.now())
+    .run();
+  if (!claim.meta.changes) return waitForRefresh(env, owner);
+  const releaseLock = () =>
+    env.DB.prepare("UPDATE owners SET refresh_lock_until = 0 WHERE id = ? AND refresh_lock_until = ?").bind(owner.id, lockUntil).run();
+
   const refresh = await decrypt(env.TOKEN_KEY, owner.refresh_enc);
   let token: Token;
   try {
     token = await refreshToken(fetchImpl, env.CALENDLY_CLIENT_ID, env.CALENDLY_CLIENT_SECRET, refresh);
   } catch (e) {
+    await releaseLock();
     if (e instanceof CalendlyError && (e.status === 400 || e.status === 401)) {
+      // If someone else managed to refresh anyway, their saved token is good.
+      const fresh = await getOwner(env, owner.id);
+      if (fresh && fresh.refresh_enc !== owner.refresh_enc) {
+        Object.assign(owner, fresh);
+        return decrypt(env.TOKEN_KEY, fresh.access_enc);
+      }
       throw new CalendlyError(401, { message: "refresh token rejected" }, null);
     }
     throw e;
@@ -110,13 +138,30 @@ export async function accessToken(env: Env, owner: OwnerRow, fetchImpl: Fetch, n
   const access_enc = await encrypt(env.TOKEN_KEY, token.access_token);
   const refresh_enc = await encrypt(env.TOKEN_KEY, token.refresh_token);
   const expires = nowMs + token.expires_in * 1000;
-  await env.DB.prepare("UPDATE owners SET access_enc = ?, refresh_enc = ?, access_expires_at = ?, updated_at = ? WHERE id = ?")
+  await env.DB.prepare(
+    "UPDATE owners SET access_enc = ?, refresh_enc = ?, access_expires_at = ?, refresh_lock_until = 0, updated_at = ? WHERE id = ?",
+  )
     .bind(access_enc, refresh_enc, expires, nowMs, owner.id)
     .run();
   owner.access_enc = access_enc;
   owner.refresh_enc = refresh_enc;
   owner.access_expires_at = expires;
   return token.access_token;
+}
+
+/** Another request holds the refresh: wait up to about 6 seconds for its new token. */
+async function waitForRefresh(env: Env, owner: OwnerRow): Promise<string> {
+  for (let i = 0; i < 24; i++) {
+    const fresh = await getOwner(env, owner.id);
+    if (!fresh) break;
+    if (fresh.refresh_enc !== owner.refresh_enc) {
+      Object.assign(owner, fresh);
+      return decrypt(env.TOKEN_KEY, fresh.access_enc);
+    }
+    if (fresh.refresh_lock_until === 0) break; // the other refresh failed
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new CalendlyError(503, { message: "Calendly sign-in is being renewed. Please try again in a moment." }, 5);
 }
 
 export async function deleteOwner(env: Env, ownerId: string): Promise<void> {
@@ -155,6 +200,21 @@ export async function countRecentSeries(env: Env, linkId: string, sinceMs: numbe
     .bind(linkId, sinceMs)
     .first<{ n: number }>();
   return r?.n ?? 0;
+}
+
+export interface Held {
+  startMs: number;
+  endMs: number;
+}
+
+/** Sessions this owner's clients have queued that Calendly hasn't booked yet, overlapping [fromMs, toMs). */
+export async function heldRanges(env: Env, ownerId: string, fromMs: number, toMs: number): Promise<Held[]> {
+  const r = await env.DB.prepare(
+    "SELECT start_time, end_time FROM bookings WHERE owner_id = ? AND status IN ('pending', 'booking') AND start_time < ? AND end_time > ?",
+  )
+    .bind(ownerId, iso(toMs), iso(fromMs))
+    .all<{ start_time: string; end_time: string }>();
+  return r.results.map((x) => ({ startMs: Date.parse(x.start_time), endMs: Date.parse(x.end_time) }));
 }
 
 export async function countPending(env: Env, ownerId: string): Promise<number> {

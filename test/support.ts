@@ -209,7 +209,7 @@ export class FakeCalendly {
     }
     if (url.pathname === "/invitees" && method === "POST") {
       if (this.invitees.length >= this.rateLimitAfter) {
-        return reply(429, { title: "Too Many Requests" }, { "Retry-After": this.retryAfter });
+        return reply(429, { title: "Too Many Requests" }, this.retryAfter ? { "Retry-After": this.retryAfter } : {});
       }
       if (this.failNextBookingWith) {
         const status = this.failNextBookingWith;

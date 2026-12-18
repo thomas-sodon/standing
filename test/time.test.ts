@@ -69,3 +69,23 @@ describe("seriesStarts", () => {
     }
   });
 });
+
+describe("fromLocal east of UTC", () => {
+  it("picks the first of a repeated autumn time in Berlin, and moves a spring gap forward", () => {
+    // 2:30 am on 2027-10-31 happens twice in Berlin; the first is CEST (00:30Z).
+    expect(iso(fromLocal({ year: 2027, month: 10, day: 31, hour: 2, minute: 30 }, "Europe/Berlin"))).toBe("2027-10-31T00:30:00Z");
+    // 2:30 am on 2027-03-28 doesn't exist; 3:30 am CEST is 01:30Z.
+    expect(iso(fromLocal({ year: 2027, month: 3, day: 28, hour: 2, minute: 30 }, "Europe/Berlin"))).toBe("2027-03-28T01:30:00Z");
+    // Lord Howe Island changes by 30 minutes.
+    expect(iso(fromLocal({ year: 2027, month: 4, day: 4, hour: 1, minute: 45 }, "Australia/Lord_Howe"))).toBe("2027-04-03T14:45:00Z");
+  });
+});
+
+describe("seriesStarts and repeated hours", () => {
+  it("keeps the exact first session the client picked, even the second of a repeated hour", () => {
+    const second = Date.parse("2027-10-31T01:30:00Z"); // 2:30 CET, the repeat
+    expect(seriesStarts(second, "Europe/Berlin", 1, 2).map(iso)).toEqual(["2027-10-31T01:30:00Z", "2027-11-07T01:30:00Z"]);
+    const ny = Date.parse("2027-11-07T06:30:00Z"); // 1:30 EST, the repeat
+    expect(seriesStarts(ny, NY, 1, 1).map(iso)).toEqual(["2027-11-07T06:30:00Z"]);
+  });
+});

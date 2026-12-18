@@ -2,6 +2,10 @@
 
 import { Calendly, CalendlyError, type Fetch, type InviteeRequest } from "./calendly";
 import { accessToken, getOwner, updateBooking, type BookingRow, type Env } from "./db";
+import { iso } from "./time";
+
+const CHECK_CALENDLY = "Couldn't confirm this booking. Check your Calendly invites for this date.";
+const MAX_BACKOFF = 6 * 3600;
 
 /** Calendly allows 10 bookings a minute on paid plans; leave room for retries. */
 export const PER_OWNER_PER_RUN = 8;
@@ -26,7 +30,7 @@ export async function bookPendingForOwner(
   const pending = (
     await env.DB.prepare(
       `SELECT b.*, s.request_json FROM bookings b JOIN series s ON s.id = b.series_id
-       WHERE b.owner_id = ? AND b.status = 'pending' ORDER BY b.start_time LIMIT ?`,
+       WHERE b.owner_id = ? AND b.status = 'pending' AND s.canceled_at IS NULL ORDER BY b.start_time LIMIT ?`,
     )
       .bind(ownerId, limit)
       .all<BookingRow & { request_json: string }>()
@@ -49,7 +53,8 @@ export async function bookPendingForOwner(
     }
     // Claim the session first, so a parallel run can never book it twice.
     const claim = await env.DB.prepare(
-      "UPDATE bookings SET status = 'booking', updated_at = ? WHERE id = ? AND status = 'pending'",
+      `UPDATE bookings SET status = 'booking', updated_at = ? WHERE id = ? AND status = 'pending'
+       AND NOT EXISTS (SELECT 1 FROM series WHERE series.id = bookings.series_id AND series.canceled_at IS NOT NULL)`,
     )
       .bind(nowMs, b.id)
       .run();
@@ -59,17 +64,35 @@ export async function bookPendingForOwner(
       const invitee = await client.createInvitee({ ...template, start_time: b.start_time });
       await updateBooking(env, b.id, { status: "booked", event_uri: invitee.event, invitee_uri: invitee.uri, error: null }, nowMs);
       result.booked++;
-    } catch (e) {
-      if (e instanceof CalendlyError && e.status === 429) {
-        // Daily limits (Calendly's Free plan allows 5 a day) report a long reset time.
-        await updateBooking(env, b.id, { status: "pending" }, nowMs);
-        await deferOwner(env, ownerId, nowMs, Math.max(60, e.retryAfterSeconds ?? 60));
-        result.deferred = true;
-        break;
+      if (owner.rate_backoff > 0) {
+        // Booking works again: start the rate-limit wait from the bottom next time.
+        await env.DB.prepare("UPDATE owners SET rate_backoff = 0 WHERE id = ?").bind(ownerId).run();
+        owner.rate_backoff = 0;
       }
-      if (e instanceof CalendlyError && e.status === 401) {
-        await updateBooking(env, b.id, { status: "pending" }, nowMs);
-        await deferOwner(env, ownerId, nowMs, 6 * 3600);
+      // The client may have canceled the series while this one was being booked.
+      if (await seriesCanceled(env, b.series_id)) {
+        try {
+          await client.cancelEvent(invitee.event, "Canceled by the client through Standing");
+          await updateBooking(env, b.id, { status: "canceled" }, nowMs);
+        } catch {
+          await updateBooking(env, b.id, { error: "Couldn't cancel this one; use the link in its Calendly email." }, nowMs);
+        }
+      }
+    } catch (e) {
+      if (e instanceof CalendlyError && (e.status === 429 || e.status === 401)) {
+        await release(env, b.id, nowMs);
+        let wait: number;
+        if (e.status === 401) {
+          wait = MAX_BACKOFF;
+        } else if (e.retryAfterSeconds !== null) {
+          wait = Math.max(60, e.retryAfterSeconds);
+        } else {
+          // No hint: hourly and daily limits (5 a day on Calendly's Free plan) can last
+          // hours, so wait longer each time: 1 min, 4 min, 16 min, ~1 h, then 6 h.
+          wait = Math.min(MAX_BACKOFF, Math.max(60, owner.rate_backoff * 4));
+          await env.DB.prepare("UPDATE owners SET rate_backoff = ? WHERE id = ?").bind(wait, ownerId).run();
+        }
+        await deferOwner(env, ownerId, nowMs, wait);
         result.deferred = true;
         break;
       }
@@ -78,12 +101,28 @@ export async function bookPendingForOwner(
       const message =
         e instanceof CalendlyError && e.status < 500
           ? e.userMessage
-          : "Couldn't confirm this booking. Check your Calendly invites for this date.";
+          : CHECK_CALENDLY;
       await updateBooking(env, b.id, { status: "failed", error: message, attempts: b.attempts + 1 }, nowMs);
       result.failed++;
     }
   }
   return result;
+}
+
+async function seriesCanceled(env: Env, seriesId: string): Promise<boolean> {
+  const r = await env.DB.prepare("SELECT canceled_at FROM series WHERE id = ?").bind(seriesId).first<{ canceled_at: number | null }>();
+  return !r || r.canceled_at !== null;
+}
+
+/** Give a claimed session back, unless its series was canceled meanwhile. */
+async function release(env: Env, bookingId: string, nowMs: number): Promise<void> {
+  await env.DB.prepare(
+    `UPDATE bookings SET updated_at = ?, status = CASE
+       WHEN (SELECT canceled_at FROM series WHERE series.id = bookings.series_id) IS NULL THEN 'pending' ELSE 'canceled' END
+     WHERE id = ? AND status = 'booking'`,
+  )
+    .bind(nowMs, bookingId)
+    .run();
 }
 
 async function deferOwner(env: Env, ownerId: string, nowMs: number, seconds: number): Promise<void> {
@@ -98,7 +137,17 @@ export async function releaseStuck(env: Env, nowMs: number): Promise<void> {
   await env.DB.prepare(
     "UPDATE bookings SET status = 'failed', error = ?, updated_at = ? WHERE status = 'booking' AND updated_at < ?",
   )
-    .bind("Couldn't confirm this booking. Check your Calendly invites for this date.", nowMs, nowMs - 10 * 60 * 1000)
+    .bind(CHECK_CALENDLY, nowMs, nowMs - 10 * 60 * 1000)
+    .run();
+  // Sessions whose time came while waiting (rate limits, or an owner whose Calendly
+  // connection stopped working) can't be booked any more.
+  await env.DB.prepare(
+    `UPDATE bookings SET updated_at = ?,
+       status = CASE WHEN (SELECT canceled_at FROM series WHERE series.id = bookings.series_id) IS NULL THEN 'failed' ELSE 'canceled' END,
+       error = CASE WHEN (SELECT canceled_at FROM series WHERE series.id = bookings.series_id) IS NULL THEN ? ELSE NULL END
+     WHERE status = 'pending' AND start_time <= ?`,
+  )
+    .bind(nowMs, "This time passed before it could be booked.", iso(nowMs))
     .run();
 }
 

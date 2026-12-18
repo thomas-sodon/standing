@@ -69,7 +69,9 @@ ${opts.script ? h`<script>${opts.script}</script>` : ""}</body></html>`;
       "Content-Type": "text/html; charset=utf-8",
       "Content-Security-Policy":
         "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; form-action 'self' https://auth.calendly.com; base-uri 'none'; frame-ancestors 'none'",
-      "Referrer-Policy": "no-referrer",
+      // same-origin, not no-referrer: no-referrer makes browsers send "Origin: null" on
+      // form posts. same-origin still keeps private series links from other sites.
+      "Referrer-Policy": "same-origin",
       "X-Content-Type-Options": "nosniff",
     },
   });

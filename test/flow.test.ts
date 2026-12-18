@@ -186,7 +186,18 @@ describe("client booking", () => {
 
     const starts = [check.occurrences[0]!.start, check.occurrences[1]!.start, alt, check.occurrences[3]!.start];
     const res = await call(`/b/${link}/book`, {
-      json: { name: "Ana Client", email: "ana@example.com", timezone: "America/Chicago", locationIndex: null, locationInput: null, answers: {}, starts },
+      json: {
+        name: "Ana Client",
+        email: "ana@example.com",
+        timezone: "America/Chicago",
+        locationIndex: null,
+        locationInput: null,
+        answers: {},
+        first: new Date(TUE).toISOString(),
+        interval: 1,
+        count: 4,
+        starts,
+      },
     });
     expect(res.status).toBe(200);
     const { manageUrl } = (await res.json()) as { manageUrl: string };
@@ -215,14 +226,25 @@ describe("client booking", () => {
   });
 
   it("refuses a time that's no longer open, a past time, or too many sessions", async () => {
-    const book = (starts: number[]) =>
+    const book = (starts: number[], count = 12) =>
       call(`/b/${link}/book`, {
-        json: { name: "Ana", email: "ana@example.com", timezone: "America/New_York", answers: {}, starts: starts.map((s) => new Date(s).toISOString()) },
+        json: {
+          name: "Ana",
+          email: "ana@example.com",
+          timezone: "America/New_York",
+          answers: {},
+          first: new Date(TUE).toISOString(),
+          interval: 1,
+          count,
+          starts: starts.map((s) => new Date(s).toISOString()),
+        },
       });
-    expect((await book([TUE + 3600_000])).status).toBe(409);
-    expect((await book([START - DAY])).status).toBe(409);
-    expect((await book(Array.from({ length: 13 }, (_, i) => TUE + i * WEEK))).status).toBe(400);
-    expect((await book([TUE, TUE])).status).toBe(409);
+    expect((await book([TUE + 3600_000])).status).toBe(409); // not open
+    expect((await book([START - DAY])).status).toBe(400); // not a date of this series
+    expect((await book([TUE + DAY])).status).toBe(400); // a Wednesday
+    expect((await book([TUE, TUE + 3600_000])).status).toBe(400); // two on one date
+    expect((await book(Array.from({ length: 13 }, (_, i) => TUE + i * WEEK), 13)).status).toBe(400);
+    expect((await book([TUE, TUE + WEEK, TUE + 2 * WEEK], 2)).status).toBe(400); // more than checked
     expect(raw.prepare("SELECT COUNT(*) AS n FROM series").get()).toEqual({ n: 0 });
   });
 
@@ -237,7 +259,7 @@ describe("client booking", () => {
       raw.prepare("INSERT INTO series (id, link_id, owner_id, manage_hash, invitee_name, invitee_email, invitee_timezone, request_json, created_at, purge_after) SELECT ?, id, owner_id, 'h', 'n', 'e', 'UTC', '{}', ?, ? FROM links").run(`s${i}`, now, now + DAY);
     }
     const res = await call(`/b/${link}/book`, {
-      json: { name: "Ana", email: "ana@example.com", timezone: "UTC", answers: {}, starts: [new Date(TUE).toISOString()] },
+      json: { name: "Ana", email: "ana@example.com", timezone: "UTC", answers: {}, first: new Date(TUE).toISOString(), interval: 1, count: 2, starts: [new Date(TUE).toISOString()] },
     });
     expect(res.status).toBe(429);
   });
@@ -262,6 +284,9 @@ describe("booking job", () => {
         email: "ana@example.com",
         timezone: "America/New_York",
         answers: {},
+        first: new Date(TUE).toISOString(),
+        interval: 1,
+        count: Math.max(2, count),
         starts: Array.from({ length: count }, (_, i) => new Date(TUE + i * WEEK).toISOString()),
       },
     });
@@ -353,5 +378,222 @@ describe("booking job", () => {
     await purgeOld(env, TUE + WEEK + 31 * DAY);
     expect(raw.prepare("SELECT COUNT(*) AS n FROM series").get()).toEqual({ n: 0 });
     expect(raw.prepare("SELECT COUNT(*) AS n FROM bookings").get()).toEqual({ n: 0 });
+  });
+});
+
+describe("fixes from the review", () => {
+  const bookBody = (name: string, starts: number[], count = 4) => ({
+    name,
+    email: `${name.toLowerCase()}@example.com`,
+    timezone: "America/New_York",
+    answers: {},
+    first: new Date(starts[0]!).toISOString(),
+    interval: 1,
+    count,
+    starts: starts.map((s) => new Date(s).toISOString()),
+  });
+  const ownerRow = () => raw.prepare("SELECT * FROM owners").get() as Record<string, number | string>;
+
+  it("accepts a form post with Origin: null only when the browser says it's same-site", async () => {
+    await signIn();
+    const post = (headers: Record<string, string>) =>
+      call("/dashboard/links", { ...form({ event_type: cal.eventTypes[0]!.uri }), headers: { "Content-Type": "application/x-www-form-urlencoded", ...headers } });
+    expect((await post({ Origin: "null" })).status).toBe(403);
+    expect((await post({ Origin: "null", "Sec-Fetch-Site": "cross-site" })).status).toBe(403);
+    expect((await post({ Origin: "null", "Sec-Fetch-Site": "same-origin" })).status).toBe(303);
+    expect((await call("/")).headers.get("Referrer-Policy")).toBe("same-origin");
+  });
+
+  it("treats a time another client has queued as taken", async () => {
+    await signIn();
+    const link = await makeLink();
+    jar.clear();
+    raw.prepare("UPDATE owners SET next_attempt_at = ?").run(now + DAY); // keep A's sessions queued
+    cal.open.add(TUE + 2 * WEEK + 2 * 3600_000); // 8 pm that Tuesday, after A's hour
+    const a = await call(`/b/${link}/book`, { json: bookBody("Ana", [TUE + 2 * WEEK, TUE + 3 * WEEK], 2) });
+    expect(a.status).toBe(200);
+
+    const check = (await (await call(`/b/${link}/check`, { json: { first: new Date(TUE + WEEK).toISOString(), interval: 1, count: 3 } })).json()) as {
+      occurrences: Array<{ status: string; reasons: string[]; alternatives: string[] }>;
+    };
+    expect(check.occurrences.map((o) => o.status)).toEqual(["available", "conflict", "conflict"]);
+    expect(check.occurrences[1]!.reasons).toEqual(["another client is already booking this time"]);
+    expect(check.occurrences[1]!.alternatives.map(Date.parse)).toEqual([TUE + 2 * WEEK + 2 * 3600_000]);
+
+    const b = await call(`/b/${link}/book`, { json: bookBody("Ben", [TUE + WEEK, TUE + 2 * WEEK], 3) });
+    expect(b.status).toBe(409);
+    const slots = (await (await call(`/b/${link}/slots?from=${encodeURIComponent(new Date(TUE + 2 * WEEK - DAY).toISOString())}`)).json()) as { slots: string[] };
+    expect(slots.slots.map(Date.parse)).not.toContain(TUE + 2 * WEEK);
+  });
+
+  async function queueHeld(n: number): Promise<{ link: string; manage: string }> {
+    await signIn();
+    const link = await makeLink();
+    jar.clear();
+    raw.prepare("UPDATE owners SET next_attempt_at = ?").run(now + DAY);
+    const res = await call(`/b/${link}/book`, { json: bookBody("Ana", Array.from({ length: n }, (_, i) => TUE + i * WEEK), Math.max(2, n)) });
+    expect(res.status).toBe(200);
+    await settle();
+    raw.prepare("UPDATE owners SET next_attempt_at = 0").run();
+    return { link, manage: ((await res.json()) as { manageUrl: string }).manageUrl };
+  }
+
+  async function cancelDuringBooking(reply: "ok" | "429"): Promise<void> {
+    const { manage } = await queueHeld(2);
+    const [path, query] = manage.split("?");
+    const key = new URLSearchParams(query).get("k")!;
+    let canceledOnce = false;
+    const racing = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.endsWith("/invitees") && !canceledOnce) {
+        canceledOnce = true;
+        await call(`${path}/cancel`, form({ k: key })); // the client cancels mid-booking
+        if (reply === "429") return new Response("{}", { status: 429 });
+      }
+      return cal.fetch(input, init);
+    }) as typeof fetch;
+    await bookPendingForOwner(env, (ownerRow().id as string), racing, now);
+    await runAll(env, cal.fetch as typeof fetch, now + 10 * 60_000);
+  }
+
+  it("cancels a session that Calendly confirmed after the client canceled the series", async () => {
+    await cancelDuringBooking("ok");
+    expect(cal.invitees).toHaveLength(1);
+    expect(cal.canceled).toEqual([cal.invitees[0]!.event]);
+    const rows = raw.prepare("SELECT status FROM bookings").all() as Array<{ status: string }>;
+    expect(rows.map((r) => r.status)).toEqual(["canceled", "canceled"]);
+  });
+
+  it("doesn't put a canceled session back in the queue after a rate limit", async () => {
+    await cancelDuringBooking("429");
+    expect(cal.invitees).toHaveLength(0);
+    const rows = raw.prepare("SELECT status FROM bookings").all() as Array<{ status: string }>;
+    expect(rows.map((r) => r.status)).toEqual(["canceled", "canceled"]);
+  });
+
+  it("fails past sessions even when the owner's Calendly connection is broken", async () => {
+    await queueHeld(3);
+    cal.tokens = { access: "revoked", refresh: "revoked" };
+    raw.prepare("UPDATE owners SET access_expires_at = 0").run();
+    now = TUE + WEEK + 60_000;
+    await runAll(env, cal.fetch as typeof fetch, now);
+    const rows = raw.prepare("SELECT status FROM bookings ORDER BY start_time").all() as Array<{ status: string }>;
+    expect(rows.map((r) => r.status)).toEqual(["failed", "failed", "pending"]);
+  });
+
+  it("two requests refreshing at once both get a working token", async () => {
+    await signIn();
+    const { accessToken, getOwner } = await import("../src/db");
+    now += 3 * 3600_000;
+    const id = ownerRow().id as string;
+    const [a, b] = await Promise.all([
+      getOwner(env, id).then((o) => accessToken(env, o!, cal.fetch as typeof fetch, now)),
+      getOwner(env, id).then((o) => accessToken(env, o!, cal.fetch as typeof fetch, now)),
+    ]);
+    expect(a).toBe(cal.tokens.access);
+    expect(b).toBe(cal.tokens.access);
+  });
+
+  it("waits longer after each unexplained rate limit, and resets after a booking", async () => {
+    cal.rateLimitAfter = 0;
+    cal.retryAfter = "";
+    await queueHeld(2);
+    const id = ownerRow().id as string;
+    const waits: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      await bookPendingForOwner(env, id, cal.fetch as typeof fetch, now);
+      const next = ownerRow().next_attempt_at as number;
+      waits.push((next - now) / 1000);
+      now = next;
+    }
+    expect(waits).toEqual([60, 240, 960, 3840]);
+    cal.rateLimitAfter = Infinity;
+    await bookPendingForOwner(env, id, cal.fetch as typeof fetch, now);
+    expect(ownerRow().rate_backoff).toBe(0);
+  });
+
+  it("uses the owner's current Calendly time zone", async () => {
+    await signIn();
+    const link = await makeLink();
+    jar.clear();
+    cal.user.timezone = "America/Chicago";
+    await call(`/b/${link}/check`, { json: { first: new Date(TUE).toISOString(), interval: 1, count: 2 } });
+    expect(ownerRow().timezone).toBe("America/Chicago");
+  });
+});
+
+describe("fixes from the second review", () => {
+  const ownerRow = () => raw.prepare("SELECT * FROM owners").get() as Record<string, number | string>;
+
+  it("a refresh lock taken with an old clock time still keeps other refreshes out", async () => {
+    await signIn();
+    const { accessToken, getOwner } = await import("../src/db");
+    const id = ownerRow().id as string;
+    const late = now + 3 * 3600_000;
+    const [a, b] = await Promise.all([
+      getOwner(env, id).then((o) => accessToken(env, o!, cal.fetch as typeof fetch, late)), // a cron run's stale time
+      getOwner(env, id).then((o) => accessToken(env, o!, cal.fetch as typeof fetch, late + 90_000)), // a web request
+    ]);
+    expect(a).toBe(cal.tokens.access);
+    expect(b).toBe(cal.tokens.access);
+    expect(cal.tokenRequests.filter((t) => t.grant_type === "refresh_token")).toHaveLength(1);
+  });
+
+  it("a queued 60-minute session blocks an overlapping 30-minute one on another link", async () => {
+    cal.eventTypes.push(eventType("SHORT", { duration: 30 }));
+    await signIn();
+    const long = await makeLink();
+    const short = await makeLink({ event_type: cal.eventTypes[1]!.uri });
+    jar.clear();
+    raw.prepare("UPDATE owners SET next_attempt_at = ?").run(now + DAY);
+    const body = (first: number, starts: number[]) => ({
+      name: "Ana", email: "ana@example.com", timezone: "UTC", answers: {},
+      first: new Date(first).toISOString(), interval: 1, count: 2, starts: starts.map((s) => new Date(s).toISOString()),
+    });
+    expect((await call(`/b/${long}/book`, { json: body(TUE, [TUE]) })).status).toBe(200);
+    const halfPast = TUE + 30 * 60_000;
+    cal.open.add(halfPast);
+    const slots = (await (await call(`/b/${short}/slots`)).json()) as { slots: string[] };
+    expect(slots.slots.map(Date.parse)).not.toContain(halfPast);
+    expect((await call(`/b/${short}/book`, { json: body(halfPast, [halfPast]) })).status).toBe(409);
+  });
+
+  it("a session claimed after the series was canceled is never booked", async () => {
+    await signIn();
+    const link = await makeLink();
+    jar.clear();
+    raw.prepare("UPDATE owners SET next_attempt_at = ?").run(now + DAY);
+    await call(`/b/${link}/book`, {
+      json: { name: "Ana", email: "ana@example.com", timezone: "UTC", answers: {}, first: new Date(TUE).toISOString(), interval: 1, count: 2,
+        starts: [new Date(TUE).toISOString(), new Date(TUE + WEEK).toISOString()] },
+    });
+    await settle();
+    raw.prepare("UPDATE owners SET next_attempt_at = 0").run();
+    raw.prepare("UPDATE series SET canceled_at = ?").run(now); // canceled, rows not yet flipped
+    await runAll(env, cal.fetch as typeof fetch, now);
+    expect(cal.invitees).toHaveLength(0);
+    now = TUE + WEEK + 60_000;
+    await runAll(env, cal.fetch as typeof fetch, now);
+    const rows = raw.prepare("SELECT status FROM bookings").all() as Array<{ status: string }>;
+    expect(rows.map((r) => r.status)).toEqual(["canceled", "canceled"]);
+  });
+
+  it("keeps the raised wait when a run books some sessions and then hits a limit", async () => {
+    await signIn();
+    const link = await makeLink();
+    jar.clear();
+    raw.prepare("UPDATE owners SET next_attempt_at = ?, rate_backoff = 960").run(now + DAY);
+    await call(`/b/${link}/book`, {
+      json: { name: "Ana", email: "ana@example.com", timezone: "UTC", answers: {}, first: new Date(TUE).toISOString(), interval: 1, count: 4,
+        starts: [0, 1, 2, 3].map((i) => new Date(TUE + i * WEEK).toISOString()) },
+    });
+    await settle();
+    raw.prepare("UPDATE owners SET next_attempt_at = 0").run();
+    cal.rateLimitAfter = 2;
+    cal.retryAfter = "";
+    await bookPendingForOwner(env, ownerRow().id as string, cal.fetch as typeof fetch, now);
+    expect(cal.invitees).toHaveLength(2);
+    expect(ownerRow().rate_backoff).toBe(60); // fresh limit after successes: start low, and keep it
+    expect(ownerRow().next_attempt_at).toBe(now + 60_000);
   });
 });
