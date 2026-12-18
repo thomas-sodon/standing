@@ -93,7 +93,9 @@ export function seriesStarts(
   const first = toLocal(firstUtcMs, timeZone);
   // If the first session is the second of a repeated autumn hour, later weeks that also
   // repeat that hour use the same side of the change.
-  const firstOffset = offsetMinutes(firstUtcMs, timeZone);
+  // Only then: otherwise later repeated hours follow the usual first-occurrence rule.
+  const firstIsRepeat = fromLocal(first, timeZone) !== firstUtcMs;
+  const firstOffset = firstIsRepeat ? offsetMinutes(firstUtcMs, timeZone) : undefined;
   const out: number[] = [firstUtcMs];
   for (let k = 1; k < count; k++) {
     const day = new Date(Date.UTC(first.year, first.month - 1, first.day + 7 * intervalWeeks * k));

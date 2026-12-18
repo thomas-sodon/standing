@@ -89,3 +89,12 @@ describe("seriesStarts and repeated hours", () => {
     expect(seriesStarts(ny, NY, 1, 1).map(iso)).toEqual(["2027-11-07T06:30:00Z"]);
   });
 });
+
+describe("seriesStarts across a later repeated hour", () => {
+  it("uses the first 2:30 when the series starts in winter", () => {
+    const berlin = seriesStarts(Date.parse("2027-03-21T01:30:00Z"), "Europe/Berlin", 2, 17);
+    expect(iso(berlin[16]!)).toBe("2027-10-31T00:30:00Z");
+    const ny = seriesStarts(Date.parse("2027-02-28T06:30:00Z"), NY, 2, 19);
+    expect(iso(ny[18]!)).toBe("2027-11-07T05:30:00Z");
+  });
+});
