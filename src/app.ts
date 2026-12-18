@@ -676,7 +676,7 @@ ${ask ? h`<p class="warn">Tick the box first to confirm.</p>` : ""}
   );
   const headers = new Headers(res.headers);
   if (waiting) headers.set("Refresh", "15");
-  headers.set("Cache-Control", "no-store");
+  headers.set("Cache-Control", "no-store, no-transform");
   return new Response(res.body, { status: res.status, headers });
 }
 

@@ -122,6 +122,9 @@ ${opts.script ? h`<script>${opts.script}</script>` : ""}</body></html>`;
       // form posts. same-origin still keeps private series links from other sites.
       "Referrer-Policy": "same-origin",
       "X-Content-Type-Options": "nosniff",
+      // no-transform keeps proxies from changing the page. On Cloudflare it also stops
+      // Web Analytics from injecting its script, which this page promises not to have.
+      "Cache-Control": "no-transform",
     },
   });
 }
