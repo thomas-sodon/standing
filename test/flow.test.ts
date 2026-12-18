@@ -217,9 +217,14 @@ describe("client booking", () => {
     expect((await call(manageUrl.split("?")[0]!)).status).toBe(404);
     expect((await call(manageUrl.replace(/k=.*/, "k=wrong"))).status).toBe(404);
 
-    // Cancel everything.
+    // Cancel everything. Without the confirm box ticked, nothing is canceled.
     const key = new URL(BASE + manageUrl).searchParams.get("k")!;
-    const cancel = await call(`${manageUrl.split("?")[0]}/cancel`, form({ k: key }));
+    const unconfirmed = await call(`${manageUrl.split("?")[0]}/cancel`, form({ k: key }));
+    expect(unconfirmed.status).toBe(303);
+    expect(unconfirmed.headers.get("location")).toContain("ask=1");
+    expect(cal.canceled).toHaveLength(0);
+    expect(await (await call(manageUrl + "&ask=1")).text()).toContain("Tick the box first");
+    const cancel = await call(`${manageUrl.split("?")[0]}/cancel`, form({ k: key, confirm: "yes" }));
     expect(cancel.status).toBe(303);
     expect(cal.canceled).toHaveLength(4);
     expect((await (await call(manageUrl)).text()).match(/Canceled/g)).toHaveLength(4);
@@ -447,7 +452,7 @@ describe("fixes from the review", () => {
       const url = String(input instanceof Request ? input.url : input);
       if (url.endsWith("/invitees") && !canceledOnce) {
         canceledOnce = true;
-        await call(`${path}/cancel`, form({ k: key })); // the client cancels mid-booking
+        await call(`${path}/cancel`, form({ k: key, confirm: "yes" })); // the client cancels mid-booking
         if (reply === "429") return new Response("{}", { status: 429 });
       }
       return cal.fetch(input, init);

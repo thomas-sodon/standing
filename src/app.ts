@@ -135,7 +135,7 @@ export async function handle(req: Request, env: Env, deps: Deps): Promise<Respon
     }
     const s = path.match(/^\/s\/([A-Za-z0-9_-]{10,40})(\/cancel)?$/);
     if (s) {
-      if (method === "GET" && !s[2]) return seriesPage(env, deps, s[1]!, url.searchParams.get("k") ?? "");
+      if (method === "GET" && !s[2]) return seriesPage(env, deps, s[1]!, url.searchParams.get("k") ?? "", url.searchParams.has("ask"));
       if (method === "POST" && s[2]) return cancelSeries(req, env, deps, s[1]!);
     }
     return notFound();
@@ -623,7 +623,7 @@ async function seriesAuth(env: Env, id: string, key: string) {
   return series;
 }
 
-async function seriesPage(env: Env, deps: Deps, id: string, key: string): Promise<Response> {
+async function seriesPage(env: Env, deps: Deps, id: string, key: string, ask = false): Promise<Response> {
   const series = await seriesAuth(env, id, key);
   if (!series) return notFound();
   const bookings = await seriesBookings(env, id);
@@ -662,7 +662,9 @@ ${bookings.map(
 </tbody></table>
 ${cancellable
   ? h`<h2>Cancel</h2><p class="small muted">To move or cancel one session, use the links in its Calendly email.</p>
+${ask ? h`<p class="warn">Tick the box first to confirm.</p>` : ""}
 <form method="post" action="/s/${series.id}/cancel"><input type="hidden" name="k" value="${key}">
+<p><label><input type="checkbox" name="confirm" value="yes" required> Yes, cancel every upcoming session in this series. This can't be undone.</label></p>
 <button class="danger">Cancel all upcoming sessions in this series</button></form>`
   : ""}`,
   );
@@ -679,6 +681,8 @@ async function cancelSeries(req: Request, env: Env, deps: Deps, id: string): Pro
   const key = form.get("k") ?? "";
   const series = await seriesAuth(env, id, key);
   if (!series) return notFound();
+  // One click shouldn't cancel a whole series: the form asks for a ticked box.
+  if (form.get("confirm") !== "yes") return redirect(`/s/${id}?k=${encodeURIComponent(key)}&ask=1`);
   const owner = await getOwner(env, series.owner_id);
   const now = deps.now();
   // In one transaction: mark the series (the booking job then skips it, and cancels any
