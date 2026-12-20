@@ -3,7 +3,7 @@
 // the date in the dateline; re-check them before changing the date.
 //
 // The "Text reminders not yet tried live" limit must be updated once the live test passes;
-// a test in flow.test.ts fails when that changes, so update the limit then.
+// test/flow.test.ts checks this wording.
 //
 // As on every page (see html.ts), Calendly is named only in visible text: never in the
 // title, meta or link-preview tags, and never as link text.
