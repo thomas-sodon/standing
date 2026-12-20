@@ -20,7 +20,7 @@ Standing is free and open source (MIT). It is not made by or affiliated with Cal
 - One-on-one Calendly event types that book instantly (not round robin or collective ones).
 - Locations: in person, phone (either side calls), Zoom, Google Meet, Microsoft Teams, GoTo Meeting, or none.
 - Custom questions: text, paragraph, phone number, single choice, multiple choice.
-- An optional phone number for Calendly's text reminders, passed as `text_reminder_number` with every session. Calendly sends the texts only on a paid plan (not during the trial) with text notifications turned on for the event type. If Calendly refuses the number, Standing books the series without it and says so on the series page.
+- An optional phone number for Calendly's text reminders, passed as `text_reminder_number` with every session. Not yet tried against the real Calendly (see Known limits). Calendly's help pages say it sends texts only on a paid plan (not during the trial) with text notifications turned on for the event type. If a booking with a number is refused (400 or 403), Standing tries once without it; if that works, it books the rest of the series without the number and says so on the series page.
 - Up to 26 sessions per series. Weekly or every other week (the owner can turn that off).
 - Sessions repeat at the same clock time in the owner's time zone, across daylight-saving changes.
 

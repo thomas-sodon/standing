@@ -71,17 +71,28 @@ export async function bookPendingForOwner(
       try {
         invitee = await client.createInvitee({ ...template, start_time: b.start_time });
       } catch (e) {
-        if (!refusedTextNumber(e, template)) throw e;
-        // Calendly refused only the optional text-reminder number. The session matters
-        // more than the texts, so drop the number for the whole series and book without
-        // it. A 400 means nothing was booked, so this retry can't double-book.
-        delete template.invitee.text_reminder_number;
+        if (!mayBeTheNumber(e, template)) throw e;
+        // Calendly refused a booking that carried the optional text-reminder number. It
+        // may have refused the number itself (its exact error for that is unknown), so try
+        // once without it. A 400 or 403 means nothing was booked, so this can't double-book.
+        // If the retry fails too, the number wasn't the problem: keep it and report that error.
+        const { text_reminder_number: _number, ...noNumber } = template.invitee;
+        const without = { ...template, invitee: noNumber };
+        invitee = await client.createInvitee({ ...without, start_time: b.start_time });
+        // Booked without the number: the session matters more than the texts, so book the
+        // rest of the series without it too (saved below, once this booking is recorded).
         droppedNumber.add(b.series_id);
-        await env.DB.prepare("UPDATE series SET request_json = ? WHERE id = ?").bind(JSON.stringify(template), b.series_id).run();
-        invitee = await client.createInvitee({ ...template, start_time: b.start_time });
         note = NO_TEXTS;
       }
       await updateBooking(env, b.id, { status: "booked", event_uri: invitee.event, invitee_uri: invitee.uri, error: note }, nowMs);
+      if (note === NO_TEXTS) {
+        const { text_reminder_number: _number, ...noNumber } = template.invitee;
+        // If this save fails, a later run just repeats the retry without the number.
+        await env.DB.prepare("UPDATE series SET request_json = ? WHERE id = ?")
+          .bind(JSON.stringify({ ...template, invitee: noNumber }), b.series_id)
+          .run()
+          .catch(() => undefined);
+      }
       result.booked++;
       if (owner.rate_backoff > 0) {
         // Booking works again: start the rate-limit wait from the bottom next time.
@@ -128,12 +139,16 @@ export async function bookPendingForOwner(
   return result;
 }
 
-function refusedTextNumber(e: unknown, template: Omit<InviteeRequest, "start_time">): boolean {
+/**
+ * Could the text-reminder number be why Calendly refused this booking? Calendly's docs don't
+ * say what it returns for a number it won't take, or for a plan or event type without texts,
+ * so don't rely on the error naming the field: any 400 or 403 on a booking with a number counts.
+ */
+function mayBeTheNumber(e: unknown, template: Omit<InviteeRequest, "start_time">): boolean {
   return (
     !!template.invitee.text_reminder_number &&
     e instanceof CalendlyError &&
-    e.status === 400 &&
-    JSON.stringify(e.body ?? "").includes("text_reminder_number")
+    (e.status === 400 || e.status === 403)
   );
 }
 

@@ -702,6 +702,32 @@ describe("text reminders", () => {
     expect(page).toContain("Calendly didn't accept the phone number for text reminders");
   });
 
+  it("also books without the number when Calendly's refusal doesn't name the field", async () => {
+    cal.refuseTextNumber = true;
+    cal.refuseTextNumberAs = "generic";
+    const res = await book(2, { textReminderNumber: NUMBER });
+    const { manageUrl } = (await res.json()) as { manageUrl: string };
+    await settle();
+    expect(cal.invitees).toHaveLength(2);
+    expect(stored()).not.toContain(NUMBER);
+    const page = await (await call(manageUrl)).text();
+    expect(page.match(/Booked/g)).toHaveLength(2);
+    expect(page).toContain("Calendly didn't accept the phone number for text reminders");
+  });
+
+  it("keeps the number when the refusal had another cause, such as a time that was just taken", async () => {
+    const res = await book(3, { textReminderNumber: NUMBER });
+    const { manageUrl } = (await res.json()) as { manageUrl: string };
+    cal.open.delete(TUE); // taken after the check, before booking
+    await settle();
+    expect(cal.invitees).toHaveLength(2);
+    for (const i of cal.invitees) expect((i.body.invitee as Record<string, unknown>).text_reminder_number).toBe(NUMBER);
+    expect(stored()).toContain(NUMBER);
+    const page = await (await call(manageUrl)).text();
+    expect(page).toContain("no longer available");
+    expect(page).not.toContain("Calendly didn't accept the phone number");
+  });
+
   it("never writes the number to the logs", async () => {
     const logged: unknown[] = [];
     for (const m of ["log", "info", "warn", "error", "debug"] as const) {

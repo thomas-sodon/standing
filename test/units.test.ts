@@ -196,7 +196,8 @@ describe("bookingTemplate text reminders", () => {
   it("leaves text_reminder_number out unless the client gives one", () => {
     for (const d of [base, { ...base, textReminderNumber: null }, { ...base, textReminderNumber: "   " }]) {
       const r = bookingTemplate(et, d);
-      expect("template" in r && "text_reminder_number" in r.template.invitee).toBe(false);
+      if (!("template" in r)) throw new Error("expected a template");
+      expect(r.template.invitee).not.toHaveProperty("text_reminder_number");
     }
   });
 
