@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { handle, type Deps } from "../src/app";
 import { bookPendingForOwner, releaseStuck, runAll } from "../src/booker";
 import { purgeOld, type Env } from "../src/db";
+import type { EventType } from "../src/calendly";
+import { bookingTemplate, type ClientDetails } from "../src/eventtypes";
 import { eventType, FakeCalendly, testDb, testEnv } from "./support";
 import type { DatabaseSync } from "node:sqlite";
 
@@ -759,6 +761,12 @@ describe("guide to weekly sessions", () => {
     const html = await (await call(PATH)).text();
     expect(html).toContain("No text reminders yet.");
     expect(html).toContain("Standing doesn't collect one yet");
+    // The claim holds only while bookings carry no text-reminder number. If the booking
+    // form starts passing one, this fails: update the guide's limits before merging.
+    const details = { name: "Ana", email: "ana@example.com", timezone: "UTC", locationIndex: null, locationInput: null, answers: {}, textReminderNumber: "+14155551234" };
+    const r = bookingTemplate(eventType("G") as unknown as EventType, details as ClientDetails);
+    expect(r).toHaveProperty("template");
+    expect(JSON.stringify(r)).not.toContain("text_reminder_number");
   });
 
   it("is linked from the home page with plain link text", async () => {
