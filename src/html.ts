@@ -84,8 +84,11 @@ button.secondary{background:#fff;color:var(--accent)}button.danger{background:#f
 @media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 `;
 
+// Hidden text (the <title>, meta and link-preview tags, sitemap) never names Calendly:
+// Calendly's Acceptable Use Policy bans its names in "meta tags or any other hidden text".
+// The name appears only in visible copy, never as link text, next to the not-affiliated line.
 const DESCRIPTION =
-  "Standing gives your regular clients one link to book a whole weekly or every-other-week series in your Calendly. Free and open source, built by Thomas Sodon. Not affiliated with Calendly.";
+  "Standing gives your regular clients one link to book a whole weekly or every-other-week series of sessions in one visit. Free and open source, built by Thomas Sodon.";
 
 export interface PageOptions {
   script?: Raw;
@@ -96,6 +99,10 @@ export interface PageOptions {
   /** Full-width layout: the body brings its own containers. */
   wide?: boolean;
   description?: string;
+  /** Link-preview title, if it should differ from <title>. */
+  ogTitle?: string;
+  /** Path of this page's canonical URL, for public pages only (e.g. "/privacy"). */
+  canonical?: string;
 }
 
 let baseUrl = "";
@@ -107,11 +114,14 @@ export function setBaseUrl(url: string): void {
 export function page(title: string, body: Raw, opts: PageOptions = {}): Response {
   const description = opts.description ?? DESCRIPTION;
   const layout = opts.wide ? "wide" : "narrow";
+  const canonical = baseUrl && opts.canonical ? baseUrl + opts.canonical : "";
   const html = h`<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title}</title><meta name="description" content="${description}">
+${canonical ? h`<link rel="canonical" href="${canonical}">` : ""}
 <meta property="og:type" content="website"><meta property="og:site_name" content="Standing">
-<meta property="og:title" content="${title}"><meta property="og:description" content="${description}">
+<meta property="og:title" content="${opts.ogTitle ?? title}"><meta property="og:description" content="${description}">
+${canonical ? h`<meta property="og:url" content="${canonical}">` : ""}
 ${baseUrl ? h`<meta property="og:image" content="${baseUrl}/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Standing: a client's six weekly dates, each checked and open.">` : ""}
 <meta name="twitter:card" content="summary_large_image">
