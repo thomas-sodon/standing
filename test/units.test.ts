@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { availabilityWindows, classify, validateChoice, WINDOW_MS, type Slot } from "../src/plan";
 import { decrypt, encrypt, pkcePair, sha256, sign, unsign } from "../src/crypto";
-import { bookingTemplate, eligibility, locationChoices } from "../src/eventtypes";
+import { bookingTemplate, eligibility, locationChoices, normalizePhone } from "../src/eventtypes";
 import { escape, h, jsonForScript, raw } from "../src/html";
 import { CalendlyError, type EventType } from "../src/calendly";
 import { eventType, KEY, SECRET } from "./support";
@@ -154,6 +154,61 @@ describe("bookingTemplate", () => {
     expect(bookingTemplate(q, { ...base, answers: { "0": "Strength", "1": "Expert" } })).toMatchObject({ error: /Level/ });
     expect(bookingTemplate(q, { ...base, answers: { "0": "Strength", "1": "New" } })).toMatchObject({
       template: { questions_and_answers: [{ question: "Goal", answer: "Strength", position: 0 }, { question: "Level", answer: "New", position: 1 }] },
+    });
+  });
+});
+
+describe("normalizePhone", () => {
+  it("turns numbers with a country code into E.164", () => {
+    expect(normalizePhone("+1 (415) 555-1234")).toBe("+14155551234");
+    expect(normalizePhone(" +14155551234 ")).toBe("+14155551234");
+    expect(normalizePhone("+1.415.555.1234")).toBe("+14155551234");
+    expect(normalizePhone("+44 (0)20 7946 0958")).toBe("+442079460958");
+    expect(normalizePhone("+49 30 901820")).toBe("+4930901820");
+    expect(normalizePhone("+61 412 345 678")).toBe("+61412345678");
+  });
+
+  it("refuses anything else, rather than guessing", () => {
+    for (const bad of [
+      "",
+      "4155551234", // no country code
+      "0044 20 7946 0958", // international prefix instead of +
+      "+1 415 555 123", // +1 numbers have 10 digits after the 1
+      "+1 415 555 12345",
+      "+0 123 456 789", // country codes don't start with 0
+      "+44 1234", // too short
+      "+12345678901234567", // over 15 digits
+      "+1 415 555 1234 ext 2",
+      "call me",
+      "+1 415 555 1234; DROP TABLE series",
+      "++14155551234",
+      `+1 ${"5".repeat(40)}`,
+    ]) {
+      expect(normalizePhone(bad), bad).toBeNull();
+    }
+  });
+});
+
+describe("bookingTemplate text reminders", () => {
+  const base = { name: "Ana", email: "ana@example.com", timezone: NY, locationIndex: null, locationInput: null, answers: {} };
+  const et = eventType("X") as unknown as EventType;
+
+  it("leaves text_reminder_number out unless the client gives one", () => {
+    for (const d of [base, { ...base, textReminderNumber: null }, { ...base, textReminderNumber: "   " }]) {
+      const r = bookingTemplate(et, d);
+      expect("template" in r && "text_reminder_number" in r.template.invitee).toBe(false);
+    }
+  });
+
+  it("adds the number in E.164 form", () => {
+    expect(bookingTemplate(et, { ...base, textReminderNumber: "+1 (609) 555-0100" })).toMatchObject({
+      template: { invitee: { name: "Ana", email: "ana@example.com", timezone: NY, text_reminder_number: "+16095550100" } },
+    });
+  });
+
+  it("refuses a number it can't read, with a clear message", () => {
+    expect(bookingTemplate(et, { ...base, textReminderNumber: "609 555 0100" })).toEqual({
+      error: "Enter the number for text reminders with its country code, like +1 415 555 1234, or leave it blank.",
     });
   });
 });

@@ -1,11 +1,13 @@
 // Turns pending sessions into Calendly bookings, a few at a time, within Calendly's limits.
 
-import { Calendly, CalendlyError, type Fetch, type InviteeRequest } from "./calendly";
+import { Calendly, CalendlyError, type Fetch, type Invitee, type InviteeRequest } from "./calendly";
 import { accessToken, getOwner, updateBooking, type BookingRow, type Env } from "./db";
 import { iso } from "./time";
 
 const CHECK_CALENDLY = "Couldn't confirm this booking. Check your Calendly invites for this date.";
 const MAX_BACKOFF = 6 * 3600;
+/** Kept on a booked session whose series lost its text-reminder number. */
+export const NO_TEXTS = "Booked without text reminders: Calendly didn't accept the phone number.";
 
 /** Calendly allows 10 bookings a minute on paid plans; leave room for retries. */
 export const PER_OWNER_PER_RUN = 8;
@@ -45,6 +47,8 @@ export async function bookPendingForOwner(
     return { ...result, deferred: true };
   }
 
+  // Series whose text-reminder number Calendly refused during this run.
+  const droppedNumber = new Set<string>();
   for (const b of pending) {
     if (Date.parse(b.start_time) <= nowMs) {
       await updateBooking(env, b.id, { status: "failed", error: "This time passed before it could be booked." }, nowMs);
@@ -60,9 +64,24 @@ export async function bookPendingForOwner(
       .run();
     if (!claim.meta.changes) continue;
     const template = JSON.parse(b.request_json) as Omit<InviteeRequest, "start_time">;
+    if (droppedNumber.has(b.series_id)) delete template.invitee.text_reminder_number;
     try {
-      const invitee = await client.createInvitee({ ...template, start_time: b.start_time });
-      await updateBooking(env, b.id, { status: "booked", event_uri: invitee.event, invitee_uri: invitee.uri, error: null }, nowMs);
+      let invitee: Invitee;
+      let note: string | null = null;
+      try {
+        invitee = await client.createInvitee({ ...template, start_time: b.start_time });
+      } catch (e) {
+        if (!refusedTextNumber(e, template)) throw e;
+        // Calendly refused only the optional text-reminder number. The session matters
+        // more than the texts, so drop the number for the whole series and book without
+        // it. A 400 means nothing was booked, so this retry can't double-book.
+        delete template.invitee.text_reminder_number;
+        droppedNumber.add(b.series_id);
+        await env.DB.prepare("UPDATE series SET request_json = ? WHERE id = ?").bind(JSON.stringify(template), b.series_id).run();
+        invitee = await client.createInvitee({ ...template, start_time: b.start_time });
+        note = NO_TEXTS;
+      }
+      await updateBooking(env, b.id, { status: "booked", event_uri: invitee.event, invitee_uri: invitee.uri, error: note }, nowMs);
       result.booked++;
       if (owner.rate_backoff > 0) {
         // Booking works again: start the rate-limit wait from the bottom next time.
@@ -107,6 +126,15 @@ export async function bookPendingForOwner(
     }
   }
   return result;
+}
+
+function refusedTextNumber(e: unknown, template: Omit<InviteeRequest, "start_time">): boolean {
+  return (
+    !!template.invitee.text_reminder_number &&
+    e instanceof CalendlyError &&
+    e.status === 400 &&
+    JSON.stringify(e.body ?? "").includes("text_reminder_number")
+  );
 }
 
 async function seriesCanceled(env: Env, seriesId: string): Promise<boolean> {

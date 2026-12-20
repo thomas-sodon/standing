@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handle, type Deps } from "../src/app";
 import { bookPendingForOwner, releaseStuck, runAll } from "../src/booker";
 import { purgeOld, type Env } from "../src/db";
@@ -609,6 +609,125 @@ describe("fixes from the second review", () => {
     expect(cal.invitees).toHaveLength(2);
     expect(ownerRow().rate_backoff).toBe(60); // fresh limit after successes: start low, and keep it
     expect(ownerRow().next_attempt_at).toBe(now + 60_000);
+  });
+});
+
+describe("text reminders", () => {
+  const NUMBER = "+16095550100";
+  let link: string;
+  beforeEach(async () => {
+    await signIn();
+    link = await makeLink();
+    jar.clear();
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  function book(count: number, extra: Record<string, unknown> = {}): Promise<Response> {
+    return call(`/b/${link}/book`, {
+      json: {
+        name: "Ana",
+        email: "ana@example.com",
+        timezone: "America/New_York",
+        answers: {},
+        first: new Date(TUE).toISOString(),
+        interval: 1,
+        count,
+        starts: Array.from({ length: count }, (_, i) => new Date(TUE + i * WEEK).toISOString()),
+        ...extra,
+      },
+    });
+  }
+  const stored = () => JSON.stringify(raw.prepare("SELECT * FROM series").all()) + JSON.stringify(raw.prepare("SELECT * FROM bookings").all());
+
+  it("the booking form offers an optional, labelled field that says texts depend on the owner", async () => {
+    const html = await (await call(`/b/${link}`)).text();
+    expect(html).toContain('<label for="sms">Phone for text reminders (optional)</label>');
+    expect(html).toContain("Calendly texts reminders to this number only if Coach Casey has text reminders turned on. Leave blank for email only.");
+    expect(html).toContain("reply STOP to any of them to stop");
+    expect(html).not.toMatch(/id="sms"[^>]*required/);
+  });
+
+  it("passes the number, in E.164 form, with every session of the series, including later runs", async () => {
+    const res = await book(10, { textReminderNumber: "+1 (609) 555-0100" });
+    expect(res.status).toBe(200);
+    await settle();
+    expect(cal.invitees).toHaveLength(8);
+    now += 60_000;
+    await runAll(env, cal.fetch as typeof fetch, now);
+    expect(cal.invitees).toHaveLength(10);
+    for (const i of cal.invitees) expect((i.body.invitee as Record<string, unknown>).text_reminder_number).toBe(NUMBER);
+  });
+
+  it("sends no text_reminder_number when the client leaves it blank", async () => {
+    expect((await book(2, { textReminderNumber: "" })).status).toBe(200);
+    await settle();
+    expect(cal.invitees).toHaveLength(2);
+    for (const i of cal.invitees) expect(i.body.invitee).not.toHaveProperty("text_reminder_number");
+    expect(stored()).not.toContain("text_reminder_number");
+  });
+
+  it("refuses a number without a country code before queueing anything", async () => {
+    const res = await book(2, { textReminderNumber: "609-555-0100" });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toMatch(/country code/);
+    expect(raw.prepare("SELECT COUNT(*) AS n FROM series").get()).toEqual({ n: 0 });
+    expect(cal.invitees).toHaveLength(0);
+  });
+
+  it("is deleted with the series 30 days after the last session, and on disconnect", async () => {
+    await book(2, { textReminderNumber: NUMBER });
+    await settle();
+    expect(stored()).toContain(NUMBER);
+    await purgeOld(env, TUE + WEEK + 31 * DAY);
+    expect(stored()).not.toContain(NUMBER);
+
+    await book(2, { textReminderNumber: NUMBER, first: new Date(TUE + 2 * WEEK).toISOString(), starts: [TUE + 2 * WEEK, TUE + 3 * WEEK].map((t) => new Date(t).toISOString()) });
+    await settle();
+    expect(stored()).toContain(NUMBER);
+    await signIn();
+    expect((await call("/dashboard/disconnect", form({}))).status).toBe(303);
+    expect(stored()).not.toContain(NUMBER);
+  });
+
+  it("books the series without the number if Calendly refuses it, and tells the client", async () => {
+    cal.refuseTextNumber = true;
+    const res = await book(3, { textReminderNumber: NUMBER });
+    const { manageUrl } = (await res.json()) as { manageUrl: string };
+    await settle();
+    expect(cal.invitees).toHaveLength(3);
+    for (const i of cal.invitees) expect(i.body.invitee).not.toHaveProperty("text_reminder_number");
+    expect(stored()).not.toContain(NUMBER);
+    const page = await (await call(manageUrl)).text();
+    expect(page.match(/Booked/g)).toHaveLength(3);
+    expect(page).toContain("Calendly didn't accept the phone number for text reminders");
+  });
+
+  it("never writes the number to the logs", async () => {
+    const logged: unknown[] = [];
+    for (const m of ["log", "info", "warn", "error", "debug"] as const) {
+      vi.spyOn(console, m).mockImplementation((...args: unknown[]) => void logged.push(args));
+    }
+    cal.failNextBookingWith = 503;
+    await book(2, { textReminderNumber: NUMBER });
+    await settle();
+    cal.refuseTextNumber = true;
+    cal.open.add(TUE + 4 * WEEK);
+    cal.open.add(TUE + 5 * WEEK);
+    await book(2, { textReminderNumber: NUMBER, first: new Date(TUE + 4 * WEEK).toISOString(), starts: [TUE + 4 * WEEK, TUE + 5 * WEEK].map((t) => new Date(t).toISOString()) });
+    await settle();
+    expect(JSON.stringify(logged, (_k, v) => (v instanceof Error ? v.message : v))).not.toContain("5550100");
+  });
+
+  it("the privacy page and home page say the number is kept, what for, and for how long", async () => {
+    const privacy = await (await call("/privacy")).text();
+    expect(privacy).toContain("the phone number for text reminders if you give one");
+    expect(privacy).toContain("deleted from Standing 30 days after the last session in the series");
+    expect(privacy).toContain("Standing never texts you itself.");
+    const home = await (await call("/")).text();
+    expect(home).toContain("the number they give for text reminders if they give one");
+    expect(home).toContain("<summary>Will Calendly text my clients reminders?</summary>");
+    expect(home).toContain("texts haven't yet been tried against the real Calendly");
+    expect(home).toMatch(/Not yet tried against the real Calendly:[^<]*text reminders/);
   });
 });
 
