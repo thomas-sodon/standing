@@ -638,11 +638,14 @@ describe("home page", () => {
   });
 
   // Calendly's Acceptable Use Policy bans its names in meta tags or other hidden text.
-  it("keeps Calendly out of the title, meta and link tags, and out of link text", async () => {
+  it("keeps Calendly out of the title, meta and link tags, hidden labels, and link text", async () => {
     const pages = [await (await call("/")).text(), await (await call("/privacy")).text()];
     await signIn();
     pages.push(await (await call("/")).text());
+    pages.push(await (await call("/dashboard")).text());
+    const link = await makeLink();
     jar.clear();
+    pages.push(await (await call(`/b/${link}`)).text());
     pages.push(await (await call("/no-such-page")).text());
     for (const html of pages) {
       const head = html.slice(0, html.indexOf("</head>"));
@@ -651,6 +654,8 @@ describe("home page", () => {
       expect(tags.some((t) => t.includes('name="description"'))).toBe(true);
       for (const tag of tags) expect(tag).not.toMatch(/calendly/i);
       expect(html).not.toContain("application/ld+json");
+      // Text a reader doesn't see on the page: accessibility labels, alt text, tooltips.
+      for (const attr of html.matchAll(/\s(?:aria-label|alt|title)="([^"]*)"/g)) expect(attr[1]).not.toMatch(/calendly/i);
       for (const a of html.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/g)) expect(a[1]).not.toMatch(/calendly/i);
     }
   });
