@@ -21,7 +21,7 @@ import {
   type OwnerRow,
 } from "./db";
 import { bookingTemplate, eligibility, enabledQuestions, locationChoices } from "./eventtypes";
-import { h, jsonForScript, page, raw, setBaseUrl, type Raw } from "./html";
+import { escape, h, jsonForScript, page, raw, setBaseUrl, type Raw } from "./html";
 import { DISCONNECT_EFFECTS, HOME_CSS, HOME_NAV, HOME_TITLE, homeBody } from "./home";
 import { availabilityWindows, classify, markHeld, validateChoice, type Slot } from "./plan";
 import { isValidTimeZone, iso, localDate, seriesStarts } from "./time";
@@ -126,13 +126,35 @@ async function readJson(req: Request): Promise<Record<string, unknown> | null> {
   }
 }
 
+/** Public pages: listed in sitemap.xml and answered for HEAD. Add new public pages here. */
+const PUBLIC_PAGES = ["/", "/privacy"];
+
+function baseOf(env: Env): string {
+  return env.BASE_URL.replace(/\/+$/, "");
+}
+
+function sitemap(env: Env): Response {
+  const base = baseOf(env);
+  const urls = PUBLIC_PAGES.map((p) => `<url><loc>${escape(base + p)}</loc></url>`).join("\n");
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
+  return new Response(xml, { headers: { "Content-Type": "application/xml; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
+}
+
+function robots(env: Env): Response {
+  // Sign-in and the links page aren't worth crawling; /connect would start a Calendly sign-in.
+  const text = `User-agent: *\nDisallow: /connect\nDisallow: /oauth/\nDisallow: /dashboard\n\nSitemap: ${baseOf(env)}/sitemap.xml\n`;
+  return new Response(text, { headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
+}
+
 export async function handle(req: Request, env: Env, deps: Deps): Promise<Response> {
   setBaseUrl(env.BASE_URL);
   // Link checkers and preview fetchers send HEAD. Answer it for the public pages only,
   // like GET without the body; other routes have side effects or need a session.
   if (req.method === "HEAD") {
     const p = new URL(req.url).pathname;
-    if (p !== "/" && p !== "/privacy") return new Response(null, { status: 405, headers: { Allow: "GET" } });
+    if (!PUBLIC_PAGES.includes(p) && p !== "/sitemap.xml" && p !== "/robots.txt") {
+      return new Response(null, { status: 405, headers: { Allow: "GET" } });
+    }
     const res = await handle(new Request(req.url, { method: "GET", headers: req.headers }), env, deps);
     return new Response(null, { status: res.status, headers: res.headers });
   }
@@ -142,6 +164,8 @@ export async function handle(req: Request, env: Env, deps: Deps): Promise<Respon
   try {
     if (method === "GET" && path === "/") return home(req, env, deps);
     if (method === "GET" && path === "/privacy") return privacy();
+    if (method === "GET" && path === "/sitemap.xml") return sitemap(env);
+    if (method === "GET" && path === "/robots.txt") return robots(env);
     if (method === "GET" && path === "/connect") return connect(env, deps);
     if (method === "GET" && path === "/oauth/callback") return callback(req, env, deps, url);
     if (method === "GET" && path === "/dashboard") return dashboard(req, env, deps, url);
@@ -179,7 +203,7 @@ export async function handle(req: Request, env: Env, deps: Deps): Promise<Respon
 
 async function home(req: Request, env: Env, deps: Deps): Promise<Response> {
   const owner = await currentOwner(req, env, deps);
-  return page(HOME_TITLE, homeBody(owner !== null), { css: HOME_CSS, nav: HOME_NAV, wide: true });
+  return page(HOME_TITLE, homeBody(owner !== null), { css: HOME_CSS, nav: HOME_NAV, wide: true, canonical: "/" });
 }
 
 function privacy(): Response {
@@ -201,6 +225,7 @@ They are sent to Calendly to make the bookings, and deleted from Standing 30 day
 Standing runs on Cloudflare: the app on Cloudflare Workers, and the data above in a Cloudflare D1 database. Bookings are made through Calendly. Their own privacy policies apply to them.</p>
 <h2>Contact</h2>
 <p>Questions or deletion requests: <a href="mailto:contact@thomassodon.com">contact@thomassodon.com</a>.</p>`,
+    { canonical: "/privacy" },
   );
 }
 

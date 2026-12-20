@@ -3,7 +3,8 @@
 
 import { h, raw, type Raw } from "./html";
 
-export const HOME_TITLE = "Standing: book a weekly series in Calendly, all at once";
+// Shown in the tab, search results and link previews, so it doesn't name Calendly (see html.ts).
+export const HOME_TITLE = "Standing: let regular clients book a weekly series in one visit";
 
 export const HOME_NAV = raw(
   `<li class="opt"><a href="#how">How it works</a></li><li class="keep"><a href="#access">Access &amp; data</a></li><li><a href="#maker">Who made it</a></li><li><a href="#faq">FAQ</a></li>`,
@@ -35,6 +36,7 @@ export const HOME_CSS = `
 .home h4{font:650 1rem/1.35 var(--sans);margin:0 0 8px}
 .home p{margin:0 0 1em}
 .eyebrow{font:600 .8rem/1.2 var(--sans);letter-spacing:.09em;text-transform:uppercase;color:var(--accent);margin:0 0 14px!important}
+.eyebrow.sub{font-size:.95rem;line-height:1.45;letter-spacing:0;text-transform:none;max-width:36em}
 .lead{font-size:1.15rem;color:var(--ink2);max-width:36em}
 .btn{display:inline-flex;align-items:center;gap:10px;background:var(--accent);color:#fff;text-decoration:none;font:600 1.02rem/1 var(--sans);padding:15px 22px;border-radius:10px;box-shadow:0 6px 18px -8px rgba(13,93,86,.55)}
 .btn:hover{background:var(--accent-d);color:#fff}
@@ -199,7 +201,7 @@ function cta(signedIn: boolean): Raw {
   return signedIn
     ? h`<div class="cta"><a class="btn" href="/dashboard">Go to your links ${raw(icon("arrow", 18))}</a>
 <p class="reassure">${raw(icon("shield"))}<span>You're signed in with Calendly. You can disconnect from your links page any time.</span></p></div>`
-    : h`<div class="cta"><a class="btn" href="/connect">Connect Calendly ${raw(icon("arrow", 18))}</a>
+    : h`<div class="cta"><a class="btn" href="/connect">Connect your account ${raw(icon("arrow", 18))}</a>
 <p class="reassure">${raw(icon("shield"))}<span>You'll approve access on Calendly's own page. Disconnect any time. <a href="#access">See exactly what it can access</a>.</span></p></div>`;
 }
 
@@ -229,7 +231,7 @@ const MONOGRAM = (size: number) =>
 export function homeBody(signedIn: boolean): Raw {
   return h`${raw(SPRITE)}
 <section class="hero" aria-labelledby="hero-title"><div class="wrap hero-grid"><div class="hero-text">
-<p class="eyebrow">For Calendly users with weekly clients</p>
+<p class="eyebrow sub">For Calendly users with weekly clients: recurring sessions, booked by the client in one visit. Not made by or affiliated with Calendly.</p>
 <h1 id="hero-title">Let regular clients book the whole series at once.</h1>
 <p class="lead">Calendly books one session at a time, so weekly clients rebook again and again. Standing gives you one link where a client picks a time, chooses every week or every other week, sees each date checked against your Calendly, and books them all.</p>
 ${cta(signedIn)}
@@ -270,7 +272,7 @@ ${cta(signedIn)}
 <section class="band" id="access" aria-labelledby="access-title"><div class="wrap">
 <div class="sec-head"><p class="eyebrow">Access &amp; data</p><h2 id="access-title">Exactly what Standing can do in your Calendly</h2>
 <p>When you connect, Calendly shows a consent screen with three permissions. Here is each one, and what Standing actually uses it for.</p></div>
-<div class="perm" role="table" aria-label="Calendly permissions and how Standing uses them">
+<div class="perm" role="table" aria-label="Each permission and how Standing uses it">
 <div class="perm-row perm-head" role="row"><div role="columnheader">On Calendly's consent screen</div><div role="columnheader">What Standing does with it</div></div>
 <div class="perm-row" role="row"><div class="scope" role="cell"><q>Retrieve event type details and available times</q></div>
 <div role="cell"><ul><li>Lists your event types so you can pick which ones allow a series.</li><li>Reads your open times so clients only see slots you actually offer. It sees whether a time is open, not what the meeting is or who it's with.</li></ul></div></div>
@@ -320,6 +322,7 @@ ${raw(MONOGRAM(72))}
 
 <section class="band" id="faq" aria-labelledby="faq-title"><div class="wrap faq">
 <div class="sec-head"><p class="eyebrow">Good to know</p><h2 id="faq-title">Questions</h2></div>
+<details><summary>Can't Calendly do this already?</summary><div><p>Not as of December 2026. Calendly has no setting that lets a client book a repeating series. Its own workarounds, such as a link on the confirmation page to book another session, or Meeting Packages on paid plans, still book each session individually, not as a repeating series. Calendly staff have said there is no timeline for recurring booking. If Calendly adds it, you won't need Standing.</p></div></details>
 <details><summary>How long can a series be?</summary><div><p>You set the most sessions per series, up to 26. Clients choose every week or every other week. On Calendly's Free plan, a long series takes several days to finish booking (see <a href="#limits">the daily limit</a>); the client's series page shows what's booked and what's waiting.</p></div></details>
 <details open><summary>What if one of the dates is already taken?</summary><div><p>Every date is checked against your Calendly before anything is booked. For a date that isn't open, Standing offers up to 3 other open times that same day, or "Skip this week".</p></div></details>
 <details><summary>What about time zones?</summary><div><p>Clients see times in their own time zone. Sessions repeat at the same clock time in your time zone, across daylight-saving changes.</p></div></details>

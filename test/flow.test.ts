@@ -618,7 +618,8 @@ describe("home page", () => {
 
   it("has link-preview tags with an absolute image URL", async () => {
     const html = await (await call("/")).text();
-    expect(html).toContain('<meta property="og:title" content="Standing: book a weekly series in Calendly, all at once">');
+    expect(html).toContain("<title>Standing: let regular clients book a weekly series in one visit</title>");
+    expect(html).toContain('<meta property="og:title" content="Standing: let regular clients book a weekly series in one visit">');
     expect(html).toMatch(/<meta property="og:image" content="https?:\/\/[^"]+\/og\.png">/);
     expect(html).toContain('<meta name="twitter:card" content="summary_large_image">');
   });
@@ -629,6 +630,63 @@ describe("home page", () => {
     expect(res.headers.get("Content-Type")).toContain("text/html");
     expect(await res.text()).toBe("");
     expect((await call("/connect", { method: "HEAD" })).status).toBe(405);
+    const map = await call("/sitemap.xml", { method: "HEAD" });
+    expect(map.status).toBe(200);
+    expect(map.headers.get("Content-Type")).toContain("application/xml");
+    expect(await map.text()).toBe("");
+    expect((await call("/robots.txt", { method: "HEAD" })).status).toBe(200);
+  });
+
+  // Calendly's Acceptable Use Policy bans its names in meta tags or other hidden text.
+  it("keeps Calendly out of the title, meta and link tags, hidden labels, and link text", async () => {
+    const pages = [await (await call("/")).text(), await (await call("/privacy")).text()];
+    await signIn();
+    pages.push(await (await call("/")).text());
+    pages.push(await (await call("/dashboard")).text());
+    const link = await makeLink();
+    jar.clear();
+    pages.push(await (await call(`/b/${link}`)).text());
+    pages.push(await (await call("/no-such-page")).text());
+    for (const html of pages) {
+      const head = html.slice(0, html.indexOf("</head>"));
+      const tags = [...head.matchAll(/<title>[^<]*<\/title>|<meta\b[^>]*>|<link\b[^>]*>/g)].map((m) => m[0]);
+      expect(tags.some((t) => t.startsWith("<title>"))).toBe(true);
+      expect(tags.some((t) => t.includes('name="description"'))).toBe(true);
+      for (const tag of tags) expect(tag).not.toMatch(/calendly/i);
+      expect(html).not.toContain("application/ld+json");
+      // Text a reader doesn't see on the page: accessibility labels, alt text, tooltips.
+      for (const attr of html.matchAll(/\s(?:aria-label|alt|title)="([^"]*)"/g)) expect(attr[1]).not.toMatch(/calendly/i);
+      for (const a of html.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/g)) expect(a[1]).not.toMatch(/calendly/i);
+    }
+  });
+
+  it("has a canonical link on public pages only", async () => {
+    expect(await (await call("/")).text()).toContain(`<link rel="canonical" href="${BASE}/">`);
+    expect(await (await call("/privacy")).text()).toContain(`<link rel="canonical" href="${BASE}/privacy">`);
+    expect(await (await call("/no-such-page")).text()).not.toContain('rel="canonical"');
+  });
+
+  it("serves a sitemap of the public pages, and points robots.txt at it", async () => {
+    const res = await call("/sitemap.xml");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("application/xml; charset=utf-8");
+    const xml = await res.text();
+    expect(xml).toMatch(/^<\?xml version="1.0" encoding="UTF-8"\?>/);
+    expect(xml).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">');
+    expect([...xml.matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1])).toEqual([`${BASE}/`, `${BASE}/privacy`]);
+    expect(xml).not.toMatch(/calendly/i);
+    const robots = await call("/robots.txt");
+    expect(robots.headers.get("Content-Type")).toBe("text/plain; charset=utf-8");
+    const text = await robots.text();
+    expect(text).toContain(`Sitemap: ${BASE}/sitemap.xml`);
+    expect(text).toContain("Disallow: /connect");
+    expect(text).not.toMatch(/^Disallow: \/$/m);
+  });
+
+  it("answers whether Calendly can do this already, and says it isn't affiliated", async () => {
+    const html = await (await call("/")).text();
+    expect(html).toContain("<summary>Can't Calendly do this already?</summary>");
+    expect(html).toContain("recurring sessions, booked by the client in one visit. Not made by or affiliated with Calendly.");
   });
 
   it("says it's independent of Calendly and explains each permission", async () => {
