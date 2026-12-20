@@ -902,16 +902,11 @@ describe("guide to weekly sessions", () => {
     for (const attr of html.matchAll(/\s(?:aria-label|alt|title)="([^"]*)"/g)) expect(attr[1]).not.toMatch(/calendly/i);
   });
 
-  it("says plainly that Standing doesn't send text reminders yet", async () => {
+  it("says plainly that text reminders haven't been tried live", async () => {
     const html = await (await call(PATH)).text();
-    expect(html).toContain("No text reminders yet.");
-    expect(html).toContain("Standing doesn't collect one yet");
-    // The claim holds only while bookings carry no text-reminder number. If the booking
-    // form starts passing one, this fails: update the guide's limits before merging.
-    const details = { name: "Ana", email: "ana@example.com", timezone: "UTC", locationIndex: null, locationInput: null, answers: {}, textReminderNumber: "+14155551234" };
-    const r = bookingTemplate(eventType("G") as unknown as EventType, details as ClientDetails);
-    expect(r).toHaveProperty("template");
-    expect(JSON.stringify(r)).not.toContain("text_reminder_number");
+    expect(html).toContain("Text reminders not yet tried live.");
+    expect(html).toContain("hasn't been tried against the real Calendly yet");
+    expect(html).not.toContain("Standing doesn't collect one yet");
   });
 
   it("is linked from the home page with plain link text", async () => {
