@@ -62,6 +62,24 @@ export interface ClientDetails {
   locationInput: string | null;
   /** Keyed by question position. */
   answers: Record<string, string>;
+  /** Optional number for Calendly's text reminders, as the client typed it. */
+  textReminderNumber?: string | null;
+}
+
+/**
+ * A phone number in E.164 form (+14155551234), which is how Calendly's booking API
+ * documents text_reminder_number, or null if it isn't one. The country code is required:
+ * guessing it would text the wrong person. Spaces, dots, dashes, brackets and a "(0)"
+ * trunk prefix are dropped.
+ */
+export function normalizePhone(input: string): string | null {
+  const s = input.trim().replace(/\(0\)/g, "");
+  if (s.length > 32 || !/^\+[0-9 ().-]+$/.test(s)) return null;
+  const digits = s.slice(1).replace(/[ ().-]/g, "");
+  // E.164: up to 15 digits, no leading 0. Numbers under +1 (US, Canada, Caribbean) have exactly 11.
+  if (!/^[1-9][0-9]{6,14}$/.test(digits)) return null;
+  if (digits.startsWith("1") && digits.length !== 11) return null;
+  return `+${digits}`;
 }
 
 /** Check the client's form and build the part of the booking request that repeats for every session. */
@@ -78,6 +96,15 @@ export function bookingTemplate(
     event_type: et.uri,
     invitee: { name, email, timezone: d.timezone },
   };
+
+  const sms = (d.textReminderNumber ?? "").trim();
+  if (sms) {
+    const number = normalizePhone(sms);
+    if (!number) {
+      return { error: "Enter the number for text reminders with its country code, like +1 415 555 1234, or leave it blank." };
+    }
+    template.invitee.text_reminder_number = number;
+  }
 
   const locations = et.locations ?? [];
   if (locations.length > 0) {

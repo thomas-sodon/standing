@@ -2,8 +2,8 @@
 // sessions, inside Calendly and out. Every claim was checked against the linked source on
 // the date in the dateline; re-check them before changing the date.
 //
-// The "No text reminders yet" limit is true only while Standing sends no text_reminder_number;
-// a test in flow.test.ts fails when that changes, so update the limit then.
+// The "Text reminders not yet tried live" limit must be updated once the live test passes;
+// test/flow.test.ts checks this wording.
 //
 // As on every page (see html.ts), Calendly is named only in visible text: never in the
 // title, meta or link-preview tags, and never as link text.
@@ -84,7 +84,7 @@ export function guideBody(): Raw {
 <li>One-on-one event types that book instantly. Not group, round robin or collective events, and not event types where clients pay when they book (Calendly's booking API can't book those).</li>
 <li>Weekly or every other week only.</li>
 <li>Calendly limits how many bookings apps can make through its API for your account, counting every app together: 5 a day on the Free plan and during a trial, and 100 a day on paid plans below Enterprise. Standing books the first sessions right away and the rest in the background, so on the Free plan a 12-session series takes at least three days to finish booking. If someone else takes one of the waiting times first, that session is marked "Not booked" and the rest go ahead.</li>
-<li>No text reminders yet. Calendly sends a text reminder only when a phone number is given at booking, and Standing doesn't collect one yet. Calendly's emails still go out for every session.</li>
+<li>Text reminders not yet tried live. Calendly sends a text reminder only when a phone number is given at booking. Standing's booking form has an optional phone field and passes the number to Calendly with every session, but that hasn't been tried against the real Calendly yet, and Calendly's help pages say texts need a paid plan. Calendly's emails go out for every session either way.</li>
 <li>Anyone with the link can book under any name and email address, just as on a Calendly booking page.</li>
 <li>Brand new. It was tested against the real Calendly API on the Free plan on 18 December 2026, and as of that date it had no users yet.</li>
 </ul>

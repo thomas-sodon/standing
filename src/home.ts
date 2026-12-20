@@ -290,7 +290,7 @@ ${cta(signedIn)}
 <div class="store"><h3>What Standing stores, and for how long</h3>
 <div class="three">
 <div class="panel"><h4>About you</h4><p>Your Calendly name, email, time zone and user ID. The access tokens Calendly issues to Standing, stored <span class="lock">encrypted</span>. Your links: which event type each one is for, and its settings. Kept until you disconnect.</p></div>
-<div class="panel"><h4>About your clients</h4><p>Name, email, time zone, their answers to your questions, their phone number if you call them, the session times, and a reference to each Calendly booking. Deleted 30 days after the last session in the series.</p></div>
+<div class="panel"><h4>About your clients</h4><p>Name, email, time zone, their answers to your questions, their phone number if you call them, the number they give for text reminders if they give one, the session times, and a reference to each Calendly booking. Deleted 30 days after the last session in the series.</p></div>
 <div class="panel"><h4>Nothing else</h4><p>No ads, no analytics, no tracking cookies, no selling or sharing of data. The only cookies are for owner sign-in.</p></div>
 </div>
 <div class="leave"><h3>Leaving is one button.</h3><p>Disconnect on your links page and Standing deletes your data, your links and your clients' series, and asks Calendly to revoke its access. ${raw(DISCONNECT_EFFECTS)} Deleting is covered by the automated tests; the request to Calendly hasn't yet been tried against the live API (<a href="#proof">what's been tested</a>). Details on the <a href="/privacy">privacy page</a>.</p></div>
@@ -303,7 +303,7 @@ ${cta(signedIn)}
 <div class="panel"><h3>Tested on every change</h3><p>Automated tests run on GitHub for every push to the main branch and every pull request.</p></div>
 <div class="panel"><h3>Tested for real on December 18, 2026</h3><p>Against the real Calendly API on the Free plan: connecting, reading availability, then checking, booking and canceling a 3-session weekly series.</p></div>
 </div>
-<p class="untested">Not yet tried against the real Calendly: phone and in-person locations, asking Calendly to revoke access when you disconnect, and what Calendly sends when the Free plan's 5-a-day limit is hit. The automated tests cover these against a stand-in that follows Calendly's documentation. Deleting your data on disconnect happens in Standing's own database, and the automated tests check it.</p>
+<p class="untested">Not yet tried against the real Calendly: phone and in-person locations, text reminders, asking Calendly to revoke access when you disconnect, and what Calendly sends when the Free plan's 5-a-day limit is hit. The automated tests cover these against a stand-in that follows Calendly's documentation. Deleting your data on disconnect happens in Standing's own database, and the automated tests check it.</p>
 </div></section>
 
 <section class="band" id="maker" aria-labelledby="maker-title"><div class="wrap"><div class="maker">
@@ -327,6 +327,7 @@ ${raw(MONOGRAM(72))}
 <details open><summary>What if one of the dates is already taken?</summary><div><p>Every date is checked against your Calendly before anything is booked. For a date that isn't open, Standing offers up to 3 other open times that same day, or "Skip this week".</p></div></details>
 <details><summary>What about time zones?</summary><div><p>Clients see times in their own time zone. Sessions repeat at the same clock time in your time zone, across daylight-saving changes.</p></div></details>
 <details><summary>How do clients reschedule or cancel?</summary><div><p>Each session is a normal Calendly booking, so it can be rescheduled or canceled from Calendly's own emails. To cancel the whole series, the client uses their private series page on Standing.</p></div></details>
+<details><summary>Will Calendly text my clients reminders?</summary><div><p>Maybe: texts haven't yet been tried against the real Calendly (<a href="#proof">what's been tested</a>). On the booking form, a client can give a phone number for text reminders, and Standing passes it to Calendly with every session in the series. Any texts come from Calendly, not Standing. Calendly's help pages say text reminders need a paid Calendly plan (they don't work during the free trial) and text notifications turned on for the event type. If Calendly refuses the number, Standing books the sessions without it and tells the client. Clients who leave the number blank get email only. Passing the number is covered by the automated tests.</p></div></details>
 <details><summary>What happens if I disconnect?</summary><div><p>Standing deletes your data, your links and your clients' series, and asks Calendly to revoke its access. ${raw(DISCONNECT_EFFECTS)}</p></div></details>
 <details><summary>Is it really free?</summary><div><p>Yes. Standing is free and open source under the MIT license, with no ads. You can read the code on <a href="https://github.com/thomas-sodon/standing">GitHub</a>.</p></div></details>
 </div></section>
