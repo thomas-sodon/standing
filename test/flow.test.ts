@@ -639,7 +639,7 @@ describe("home page", () => {
 
   // Calendly's Acceptable Use Policy bans its names in meta tags or other hidden text.
   it("keeps Calendly out of the title, meta and link tags, hidden labels, and link text", async () => {
-    const pages = [await (await call("/")).text(), await (await call("/privacy")).text()];
+    const pages = [await (await call("/")).text(), await (await call("/privacy")).text(), await (await call("/guide/weekly-sessions")).text()];
     await signIn();
     pages.push(await (await call("/")).text());
     pages.push(await (await call("/dashboard")).text());
@@ -673,7 +673,7 @@ describe("home page", () => {
     const xml = await res.text();
     expect(xml).toMatch(/^<\?xml version="1.0" encoding="UTF-8"\?>/);
     expect(xml).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">');
-    expect([...xml.matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1])).toEqual([`${BASE}/`, `${BASE}/privacy`]);
+    expect([...xml.matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1])).toEqual([`${BASE}/`, `${BASE}/privacy`, `${BASE}/guide/weekly-sessions`]);
     expect(xml).not.toMatch(/calendly/i);
     const robots = await call("/robots.txt");
     expect(robots.headers.get("Content-Type")).toBe("text/plain; charset=utf-8");
@@ -714,6 +714,56 @@ describe("home page", () => {
     const signedIn = await (await call("/")).text();
     expect(signedIn).toContain('<a class="btn" href="/dashboard">Go to your links');
     expect(signedIn).not.toContain('href="/connect"');
+  });
+});
+
+describe("guide to weekly sessions", () => {
+  const PATH = "/guide/weekly-sessions";
+
+  it("is a public page with its own title, description and canonical link", async () => {
+    const res = await call(PATH);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toContain("text/html");
+    const html = await res.text();
+    expect(html).toContain("<title>Recurring weekly sessions for regular clients: what works today</title>");
+    expect(html).toContain('<meta property="og:title" content="Recurring weekly sessions for regular clients: what works today">');
+    expect(html).toContain(
+      '<meta name="description" content="How to let regular clients book a run of weekly sessions: built-in options, add-ons, other schedulers, and a free tool. Checked December 2026.">',
+    );
+    expect(html).toContain(`<link rel="canonical" href="${BASE}${PATH}">`);
+    expect(html).toContain("<h1>Recurring weekly sessions in Calendly: what works today</h1>");
+    expect(html).toContain("Checked 20 December 2026 by Thomas Sodon, who built Standing (one of the options below). Standing is not made by or affiliated with Calendly.");
+  });
+
+  it("answers HEAD with headers and no body", async () => {
+    const res = await call(PATH, { method: "HEAD" });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toContain("text/html");
+    expect(await res.text()).toBe("");
+    expect((await call(PATH + "/", { method: "HEAD" })).status).toBe(405);
+  });
+
+  it("keeps Calendly out of the head, link text and hidden attributes", async () => {
+    const html = await (await call(PATH)).text();
+    const head = html.slice(0, html.indexOf("</head>"));
+    for (const tag of head.matchAll(/<title>[^<]*<\/title>|<meta\b[^>]*>|<link\b[^>]*>/g)) expect(tag[0]).not.toMatch(/calendly/i);
+    expect(head).toContain('<meta property="og:image:alt"');
+    expect(html).not.toContain("application/ld+json");
+    const links = [...html.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/g)];
+    expect(links.length).toBeGreaterThan(10);
+    for (const a of links) expect(a[1]).not.toMatch(/calendly/i);
+    for (const attr of html.matchAll(/\s(?:aria-label|alt|title)="([^"]*)"/g)) expect(attr[1]).not.toMatch(/calendly/i);
+  });
+
+  it("says plainly that Standing doesn't send text reminders yet", async () => {
+    const html = await (await call(PATH)).text();
+    expect(html).toContain("No text reminders yet.");
+    expect(html).toContain("Standing doesn't collect one yet");
+  });
+
+  it("is linked from the home page with plain link text", async () => {
+    const html = await (await call("/")).text();
+    expect(html).toContain('<a href="/guide/weekly-sessions">the guide to weekly sessions</a>');
   });
 });
 
