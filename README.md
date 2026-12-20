@@ -55,6 +55,7 @@ One Cloudflare Worker and a D1 (SQLite) database, with no runtime dependencies.
 |---|---|
 | `src/app.ts` | Pages and JSON endpoints, plus `/sitemap.xml` and `/robots.txt` |
 | `src/html.ts`, `src/home.ts` | Page layout and head tags, and the home page |
+| `src/guide.ts` | The guide at `/guide/weekly-sessions`: every way to book weekly sessions, with sources |
 | `src/client.ts` | The booking page's browser script (DOM methods only, no HTML parsing) |
 | `src/booker.ts` | Books waiting sessions within Calendly's limits |
 | `src/calendly.ts` | Calendly API and OAuth client |

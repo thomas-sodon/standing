@@ -22,6 +22,7 @@ import {
 } from "./db";
 import { bookingTemplate, eligibility, enabledQuestions, locationChoices } from "./eventtypes";
 import { escape, h, jsonForScript, page, raw, setBaseUrl, type Raw } from "./html";
+import { GUIDE_CSS, GUIDE_DESCRIPTION, GUIDE_PATH, GUIDE_TITLE, guideBody } from "./guide";
 import { DISCONNECT_EFFECTS, HOME_CSS, HOME_NAV, HOME_TITLE, homeBody } from "./home";
 import { availabilityWindows, classify, markHeld, validateChoice, type Slot } from "./plan";
 import { isValidTimeZone, iso, localDate, seriesStarts } from "./time";
@@ -127,7 +128,7 @@ async function readJson(req: Request): Promise<Record<string, unknown> | null> {
 }
 
 /** Public pages: listed in sitemap.xml and answered for HEAD. Add new public pages here. */
-const PUBLIC_PAGES = ["/", "/privacy"];
+const PUBLIC_PAGES = ["/", "/privacy", GUIDE_PATH];
 
 function baseOf(env: Env): string {
   return env.BASE_URL.replace(/\/+$/, "");
@@ -164,6 +165,7 @@ export async function handle(req: Request, env: Env, deps: Deps): Promise<Respon
   try {
     if (method === "GET" && path === "/") return home(req, env, deps);
     if (method === "GET" && path === "/privacy") return privacy();
+    if (method === "GET" && path === GUIDE_PATH) return guide();
     if (method === "GET" && path === "/sitemap.xml") return sitemap(env);
     if (method === "GET" && path === "/robots.txt") return robots(env);
     if (method === "GET" && path === "/connect") return connect(env, deps);
@@ -227,6 +229,10 @@ Standing runs on Cloudflare: the app on Cloudflare Workers, and the data above i
 <p>Questions or deletion requests: <a href="mailto:contact@thomassodon.com">contact@thomassodon.com</a>.</p>`,
     { canonical: "/privacy" },
   );
+}
+
+function guide(): Response {
+  return page(GUIDE_TITLE, guideBody(), { css: GUIDE_CSS, description: GUIDE_DESCRIPTION, canonical: GUIDE_PATH });
 }
 
 // ---------- Owner sign-in ----------
