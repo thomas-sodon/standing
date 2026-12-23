@@ -949,13 +949,14 @@ describe("guide to weekly sessions", () => {
 
   it("compares the other tools' terms as their own pages describe them", async () => {
     const html = await (await call(PATH)).text();
-    // App Store: "Skip an occurrence when needed". StandingSlot: "A series carries on week by
-    // week until you end it", with an optional last date or number of sessions.
+    // App Store: "Skip an occurrence when needed". StandingSlot's public page: "A series carries
+    // on week by week until you end it" and "keeps the next few weeks booked".
     expect(html).toContain("SessionsAhead plans up to 24 sessions and lets you skip a date when needed;");
     expect(html).toContain(
-      "a StandingSlot series carries on until you end it (you can also set a last date or a number of sessions), and it keeps the next few weeks booked.",
+      "a StandingSlot series carries on until you end it, and it keeps the next few weeks booked.",
     );
     expect(html).not.toContain("no end date");
+    expect(html).not.toContain("a last date or a number of sessions");
   });
 
   it("links only to sections that exist on the page", async () => {
