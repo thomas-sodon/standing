@@ -22,7 +22,7 @@ import {
 } from "./db";
 import { bookingTemplate, eligibility, enabledQuestions, locationChoices } from "./eventtypes";
 import { escape, h, jsonForScript, page, raw, setBaseUrl, type Raw } from "./html";
-import { GUIDE_CSS, GUIDE_DESCRIPTION, GUIDE_PATH, GUIDE_TITLE, guideBody } from "./guide";
+import { GUIDE_CHECKED, GUIDE_CSS, GUIDE_DESCRIPTION, GUIDE_PATH, GUIDE_TITLE, guideBody } from "./guide";
 import { DISCONNECT_EFFECTS, HOME_CSS, HOME_NAV, HOME_TITLE, homeBody } from "./home";
 import { availabilityWindows, classify, markHeld, validateChoice, type Slot } from "./plan";
 import { isValidTimeZone, iso, localDate, seriesStarts } from "./time";
@@ -129,6 +129,8 @@ async function readJson(req: Request): Promise<Record<string, unknown> | null> {
 
 /** Public pages: listed in sitemap.xml and answered for HEAD. Add new public pages here. */
 const PUBLIC_PAGES = ["/", "/privacy", GUIDE_PATH];
+/** The sitemap's <lastmod> (YYYY-MM-DD), only for pages that keep a dated record of their changes. */
+const LAST_MODIFIED: Record<string, string> = { [GUIDE_PATH]: GUIDE_CHECKED };
 
 function baseOf(env: Env): string {
   return env.BASE_URL.replace(/\/+$/, "");
@@ -136,7 +138,10 @@ function baseOf(env: Env): string {
 
 function sitemap(env: Env): Response {
   const base = baseOf(env);
-  const urls = PUBLIC_PAGES.map((p) => `<url><loc>${escape(base + p)}</loc></url>`).join("\n");
+  const urls = PUBLIC_PAGES.map((p) => {
+    const lastmod = LAST_MODIFIED[p];
+    return `<url><loc>${escape(base + p)}</loc>${lastmod ? `<lastmod>${escape(lastmod)}</lastmod>` : ""}</url>`;
+  }).join("\n");
   const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
   return new Response(xml, { headers: { "Content-Type": "application/xml; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
 }

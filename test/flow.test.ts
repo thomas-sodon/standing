@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { handle, type Deps } from "../src/app";
+import { handle, LIMITS, type Deps } from "../src/app";
 import { bookPendingForOwner, releaseStuck, runAll } from "../src/booker";
 import { purgeOld, type Env } from "../src/db";
 import type { EventType } from "../src/calendly";
@@ -821,6 +821,9 @@ describe("home page", () => {
     expect(xml).toMatch(/^<\?xml version="1.0" encoding="UTF-8"\?>/);
     expect(xml).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">');
     expect([...xml.matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1])).toEqual([`${BASE}/`, `${BASE}/privacy`, `${BASE}/guide/weekly-sessions`]);
+    // Only the guide keeps a dated record of its changes (its dateline), so only it has a lastmod.
+    expect(xml).toContain(`<url><loc>${BASE}/guide/weekly-sessions</loc><lastmod>2026-12-23</lastmod></url>`);
+    expect(xml.match(/<lastmod>/g)).toHaveLength(1);
     expect(xml).not.toMatch(/calendly/i);
     const robots = await call("/robots.txt");
     expect(robots.headers.get("Content-Type")).toBe("text/plain; charset=utf-8");
@@ -875,11 +878,71 @@ describe("guide to weekly sessions", () => {
     expect(html).toContain("<title>Recurring weekly sessions for regular clients: what works today</title>");
     expect(html).toContain('<meta property="og:title" content="Recurring weekly sessions for regular clients: what works today">');
     expect(html).toContain(
-      '<meta name="description" content="How to let regular clients book a run of weekly sessions: built-in options, add-ons, other schedulers, and a free tool. Checked December 2026.">',
+      '<meta name="description" content="How to let regular clients book weekly or every-other-week sessions, or a whole term: built-in options, add-ons, other schedulers, and a free tool. Checked December 2026.">',
     );
     expect(html).toContain(`<link rel="canonical" href="${BASE}${PATH}">`);
     expect(html).toContain("<h1>Recurring weekly sessions in Calendly: what works today</h1>");
-    expect(html).toContain("Checked 20 December 2026 by Thomas Sodon, who built Standing (one of the options below). Standing is not made by or affiliated with Calendly.");
+    // The same day as the sitemap's lastmod (2026-12-23), from GUIDE_CHECKED.
+    expect(html).toContain("Checked 23 December 2026 by Thomas Sodon, who built Standing (one of the options below). Standing is not made by or affiliated with Calendly.");
+    expect(html).toContain("Details are from each product's own page on 23 December 2026");
+  });
+
+  it("quotes the latest dated staff replies, not the September 2025 one", async () => {
+    const html = await (await call(PATH)).text();
+    expect(html).toContain(
+      'On 13 October a Community Manager wrote that "Calendly doesn\'t currently support registering someone for an entire multi-session series in one booking"',
+    );
+    expect(html).toContain('an employee wrote that "the recurring-appointment-series request is a separate capability gap"');
+    expect(html).toContain("creating-a-multi-session-event-e-g-a-webinar-series-6112");
+    expect(html).toContain("recurring-appointments-sms-consent-a-major-gap-for-coaches-and-other-practitioners-6135");
+    expect(html).not.toContain("recurring-meetings-4614");
+    expect(html).not.toContain("September 2025");
+  });
+
+  it("says the AI connector hasn't been tested for a series", async () => {
+    const html = await (await call(PATH)).text();
+    expect(html).toContain("On 11 March 2026 Calendly launched its own connector for AI assistants.");
+    expect(html).toContain("I haven't tested whether it can book a whole run of weekly sessions");
+  });
+
+  it("gives the term limits the code enforces: the dashboard's choices, the cap, and skipping an open week", async () => {
+    await signIn();
+    const dashboard = await (await call("/dashboard")).text();
+    const select = dashboard.match(/<select id="max" name="max_sessions">([\s\S]*?)<\/select>/)![1]!;
+    const choices = [...select.matchAll(/<option value="(\d+)"/g)].map((m) => Number(m[1]));
+    expect(choices.at(-1)).toBe(LIMITS.maxSessionsCap);
+    const html = await (await call(PATH)).text();
+    expect(html).toContain(`up to ${LIMITS.maxSessionsCap} sessions in one go`);
+    expect(html).toContain(`(${choices.slice(0, -1).join(", ")} or ${choices.at(-1)})`);
+
+    // "Skipped weeks count toward the number of sessions chosen": 3 weeks checked, the open
+    // middle one skipped, 2 booked.
+    const link = await makeLink();
+    jar.clear();
+    const starts = [TUE, TUE + 2 * WEEK];
+    const res = await call(`/b/${link}/book`, {
+      json: {
+        name: "Ana",
+        email: "ana@example.com",
+        timezone: "America/New_York",
+        answers: {},
+        first: new Date(TUE).toISOString(),
+        interval: 1,
+        count: 3,
+        starts: starts.map((t) => new Date(t).toISOString()),
+      },
+    });
+    expect(res.status).toBe(200);
+    await settle();
+    expect(cal.open.has(TUE + WEEK)).toBe(true);
+    expect(cal.invitees.map((i) => Date.parse(String(i.body.start_time)))).toEqual(starts);
+  });
+
+  it("links only to sections that exist on the page", async () => {
+    const html = await (await call(PATH)).text();
+    const targets = [...html.matchAll(/href="#([^"]+)"/g)].map((m) => m[1]);
+    expect(targets.length).toBeGreaterThan(2);
+    for (const id of targets) expect(html).toContain(`id="${id}"`);
   });
 
   it("answers HEAD with headers and no body", async () => {
