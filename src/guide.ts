@@ -53,6 +53,8 @@ const SRC = {
   availableTimes: "https://developer.calendly.com/api-docs/calendly-api/event-types/list-event-type-available-times",
   bookingApi: "https://developer.calendly.com/api-docs/calendly-api/scheduled-events/create-event-invitee",
   textReminders: "https://developer.calendly.com/docs/api-guides/event-type-notifications",
+  textPlans: "https://calendly.com/help/how-to-send-text-messages-with-automations",
+  basicNotifications: "https://calendly.com/help/how-to-set-up-basic-notifications",
   sessionsAhead: "https://apps.apple.com/us/app/recurring-appointment-planner/id6817586266",
   standingSlot: "https://standingslot.com",
   hypamoon: "https://hypamoon.com/connect-to/calendly/recurring-appointments",
@@ -69,7 +71,7 @@ export function guideBody(): Raw {
 <p class="dateline muted small">Checked ${checked} by Thomas Sodon, who built Standing (one of the options below). Standing is not made by or affiliated with Calendly.</p>
 
 <h2>The short answer</h2>
-<p>As of December 2026, Calendly has no setting that lets a client book a repeating series, such as every Tuesday at 6 pm for a term. Calendly staff said as much on its community forum in October 2026. On 13 October a Community Manager wrote that "Calendly doesn't currently support registering someone for an entire multi-session series in one booking" (<a href="${SRC.staffSeries}">forum reply of 13 October</a>). On 26 October, replying to a coach who reserves about 16 weeks of sessions for each client, an employee wrote that "the recurring-appointment-series request is a separate capability gap", separate from a text-message problem the coach had also raised (<a href="${SRC.staffGap}">forum reply of 26 October</a>). Until that changes, you can work around it inside Calendly, add a separate tool that books through Calendly, or switch to a scheduler that does recurring bookings itself. Here is what each option does, with sources.</p>
+<p>As of December 2026, Calendly has no setting that lets a client book a repeating series, such as every Tuesday at 6 pm for a term. Calendly staff said as much on its community forum in October 2026. On 13 October, in a thread about multi-session events such as a webinar series, a Community Manager wrote that "Calendly doesn't currently support registering someone for an entire multi-session series in one booking" (<a href="${SRC.staffSeries}">forum reply of 13 October</a>). On 26 October, replying to a coach who reserves about 16 weeks of sessions for each client, an employee wrote that "the recurring-appointment-series request is a separate capability gap", separate from a text-message problem the coach had also raised (<a href="${SRC.staffGap}">forum reply of 26 October</a>). Until that changes, you can work around it inside Calendly, add a separate tool that books through Calendly, or switch to a scheduler that does recurring bookings itself. Here is what each option does, with sources.</p>
 
 <h2>Options inside Calendly</h2>
 <h3>A "book another" link on the confirmation page</h3>
@@ -115,7 +117,7 @@ export function guideBody(): Raw {
 <li><strong>Payment.</strong> Event types where clients pay when they book can't be used, because Calendly's booking API can't book them. To take payment up front, Calendly's own option is Meeting Packages (above), where clients book their sessions over time.</li>
 <li><strong>The Free plan.</strong> Apps can make only 5 bookings a day on a Free account, so a 12-session term is booked over at least three days (see <a href="#daily-limit">the daily limit</a>).</li>
 </ul>
-<p>For comparison, from the pages above: SessionsAhead plans up to 24 sessions and lets you skip one; Acuity Scheduling allows 24 repeats when the client books and 52 when you book for them; Cal.com allows up to 32 but checks availability only for the first three months; StandingSlot has no end date and keeps the next few weeks booked.</p>
+<p>For comparison, from the pages above: SessionsAhead plans up to 24 sessions and lets you skip a date when needed; Acuity Scheduling allows 24 repeats when the client books and 52 when you book for them; Cal.com allows up to 32 but checks availability only for the first three months; a StandingSlot series carries on until you end it (you can also set a last date or a number of sessions), and it keeps the next few weeks booked.</p>
 <p class="sources muted small">Sources: <a href="${SRC.dateRange}">help article on availability settings</a>, <a href="${SRC.dateRangeDefault}">forum reply on the default date range</a>, <a href="${SRC.availableTimes}">developer docs on available times</a>, <a href="${SRC.bookingApi}">developer docs on the booking API</a>, <a href="https://github.com/thomas-sodon/standing">Standing's source code</a>.</p>
 
 <h2 id="every-other-week">Every other week</h2>
@@ -134,7 +136,7 @@ export function guideBody(): Raw {
 <li>Anyone with the link can book under any name and email address, just as on a Calendly booking page.</li>
 <li>Brand new. It was tested against the real Calendly API on the Free plan on 18 December 2026, and as of that date it had no users yet.</li>
 </ul>
-<p class="sources muted small">Sources: <a href="${SRC.bookingApi}">developer docs on the booking API</a>, <a href="${SRC.rateLimits}">developer docs on rate limits</a>, <a href="${SRC.textReminders}">developer docs on text reminders</a>, <a href="https://github.com/thomas-sodon/standing">Standing's source code</a>.</p>
+<p class="sources muted small">Sources: <a href="${SRC.bookingApi}">developer docs on the booking API</a>, <a href="${SRC.rateLimits}">developer docs on rate limits</a>, <a href="${SRC.textReminders}">developer docs on text reminders</a>, <a href="${SRC.textPlans}">help article on text messages</a>, <a href="${SRC.basicNotifications}">help article on basic notifications</a>, <a href="https://github.com/thomas-sodon/standing">Standing's source code</a>.</p>
 <p><a href="/">Try Standing</a></p>
 
 <h2>Which to choose</h2>

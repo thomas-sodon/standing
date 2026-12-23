@@ -55,6 +55,14 @@ describe("classify", () => {
   it("marks past times", () => {
     expect(classify([NOW - 1000], slots, NY, NOW)[0]!.status).toBe("past");
   });
+
+  // The guide says dates past the event type's date range show as not open.
+  it("explains a date outside the event type's date range in plain words", () => {
+    const occ = classify([t3], [{ startMs: t3, available: false, reasons: ["RANGE"] }], NY, NOW);
+    expect(occ[0]!.status).toBe("conflict");
+    expect(occ[0]!.reasons).toEqual(["outside the dates that can be booked"]);
+    expect(occ[0]!.alternatives).toEqual([]);
+  });
 });
 
 describe("validateChoice", () => {

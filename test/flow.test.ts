@@ -837,6 +837,11 @@ describe("home page", () => {
     const html = await (await call("/")).text();
     expect(html).toContain("<summary>Can't Calendly do this already?</summary>");
     expect(html).toContain("recurring sessions, booked by the client in one visit. Not made by or affiliated with Calendly.");
+    // The same dated staff statement as the guide, which carries the sources.
+    const staff = "Calendly staff said as much on its community forum in October 2026.";
+    expect(html).toContain(staff);
+    expect(await (await call("/guide/weekly-sessions")).text()).toContain(staff);
+    expect(html).not.toContain("no timeline");
   });
 
   it("says it's independent of Calendly and explains each permission", async () => {
@@ -851,7 +856,11 @@ describe("home page", () => {
       expect(html).toContain(`<q>${scope}</q>`);
     }
     expect(html).toContain("Paid event types");
-    expect(html).toContain("5 a day on Calendly's Free plan, 100 a day on paid plans");
+    expect(html).toContain("5 a day on Calendly's Free plan, 100 a day on paid plans below Enterprise.");
+    // Calendly's API has returned buffer times since 13 Nov 2026 and meeting limits since
+    // 16 Dec 2026, so this limit is Standing's, not the API's.
+    expect(html).toContain("Standing doesn't apply an event type's buffer times or daily caps to sessions still waiting to be booked");
+    expect(html).not.toContain("Calendly's API doesn't show");
     expect(html).not.toMatch(/<(script|link rel="stylesheet"|img|iframe)\b/);
     expect(new TextEncoder().encode(html).length).toBeLessThan(40_000);
   });
@@ -890,7 +899,7 @@ describe("guide to weekly sessions", () => {
   it("quotes the latest dated staff replies, not the September 2025 one", async () => {
     const html = await (await call(PATH)).text();
     expect(html).toContain(
-      'On 13 October a Community Manager wrote that "Calendly doesn\'t currently support registering someone for an entire multi-session series in one booking"',
+      'On 13 October, in a thread about multi-session events such as a webinar series, a Community Manager wrote that "Calendly doesn\'t currently support registering someone for an entire multi-session series in one booking"',
     );
     expect(html).toContain('an employee wrote that "the recurring-appointment-series request is a separate capability gap"');
     expect(html).toContain("creating-a-multi-session-event-e-g-a-webinar-series-6112");
@@ -938,6 +947,17 @@ describe("guide to weekly sessions", () => {
     expect(cal.invitees.map((i) => Date.parse(String(i.body.start_time)))).toEqual(starts);
   });
 
+  it("compares the other tools' terms as their own pages describe them", async () => {
+    const html = await (await call(PATH)).text();
+    // App Store: "Skip an occurrence when needed". StandingSlot: "A series carries on week by
+    // week until you end it", with an optional last date or number of sessions.
+    expect(html).toContain("SessionsAhead plans up to 24 sessions and lets you skip a date when needed;");
+    expect(html).toContain(
+      "a StandingSlot series carries on until you end it (you can also set a last date or a number of sessions), and it keeps the next few weeks booked.",
+    );
+    expect(html).not.toContain("no end date");
+  });
+
   it("links only to sections that exist on the page", async () => {
     const html = await (await call(PATH)).text();
     const targets = [...html.matchAll(/href="#([^"]+)"/g)].map((m) => m[1]);
@@ -970,6 +990,9 @@ describe("guide to weekly sessions", () => {
     expect(html).toContain("Text reminders not yet tried live.");
     expect(html).toContain("hasn't been tried against the real Calendly yet");
     expect(html).not.toContain("Standing doesn't collect one yet");
+    // "Calendly's help pages say texts need a paid plan": both pages are in the sources.
+    expect(html).toContain('<a href="https://calendly.com/help/how-to-send-text-messages-with-automations">help article on text messages</a>');
+    expect(html).toContain('<a href="https://calendly.com/help/how-to-set-up-basic-notifications">help article on basic notifications</a>');
   });
 
   it("is linked from the home page with plain link text", async () => {

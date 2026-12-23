@@ -264,9 +264,9 @@ ${cta(signedIn)}
 <div class="fit-grid">
 <div><h4 class="yn ok">${raw(icon("ok"))}Works with</h4><ul><li>One-on-one Calendly event types that book instantly.</li><li>Locations: in person, phone, Zoom, Google Meet, Microsoft Teams, GoTo Meeting, or none.</li></ul></div>
 <div><h4 class="yn warn">${raw(icon("no"))}Doesn't work with</h4><ul><li>Paid event types, because Calendly's booking API can't take payment.</li><li>Round robin or collective event types.</li></ul></div>
-<div><h4 class="yn warn">${raw(icon("lim"))}Calendly's daily limit</h4><ul><li>Calendly limits how many bookings an app can make: 5 a day on Calendly's Free plan, 100 a day on paid plans.</li><li>Long series on the Free plan take several days to finish booking. Standing books the rest in the background.</li></ul></div>
+<div><h4 class="yn warn">${raw(icon("lim"))}Calendly's daily limit</h4><ul><li>Calendly limits how many bookings an app can make: 5 a day on Calendly's Free plan, 100 a day on paid plans below Enterprise.</li><li>Long series on the Free plan take several days to finish booking. Standing books the rest in the background.</li></ul></div>
 </div>
-<p class="also"><strong>One more:</strong> Calendly's API doesn't show an event type's buffer times or daily caps, so a session waiting to be booked can still clash. Calendly makes the final check, and only that session is marked "Not booked".</p>
+<p class="also"><strong>One more:</strong> Standing doesn't apply an event type's buffer times or daily caps to sessions still waiting to be booked, so one of them can still clash. Calendly makes the final check, and only that session is marked "Not booked".</p>
 </div></div></section>
 
 <section class="band" id="access" aria-labelledby="access-title"><div class="wrap">
@@ -322,7 +322,7 @@ ${raw(MONOGRAM(72))}
 
 <section class="band" id="faq" aria-labelledby="faq-title"><div class="wrap faq">
 <div class="sec-head"><p class="eyebrow">Good to know</p><h2 id="faq-title">Questions</h2></div>
-<details><summary>Can't Calendly do this already?</summary><div><p>Not as of December 2026. Calendly has no setting that lets a client book a repeating series. Its own workarounds, such as a link on the confirmation page to book another session, or Meeting Packages on paid plans, still book each session individually, not as a repeating series. Calendly staff have said there is no timeline for recurring booking. If Calendly adds it, you won't need Standing.</p><p>Every option, with sources: <a href="/guide/weekly-sessions">the guide to weekly sessions</a>.</p></div></details>
+<details><summary>Can't Calendly do this already?</summary><div><p>Not as of December 2026. Calendly has no setting that lets a client book a repeating series. Calendly staff said as much on its community forum in October 2026. Its own workarounds, such as a link on the confirmation page to book another session, or Meeting Packages on paid plans, still book each session individually, not as a repeating series. If Calendly adds it, you won't need Standing.</p><p>Every option, with sources: <a href="/guide/weekly-sessions">the guide to weekly sessions</a>.</p></div></details>
 <details><summary>How long can a series be?</summary><div><p>You set the most sessions per series, up to 26. Clients choose every week or every other week. On Calendly's Free plan, a long series takes several days to finish booking (see <a href="#limits">the daily limit</a>); the client's series page shows what's booked and what's waiting.</p></div></details>
 <details open><summary>What if one of the dates is already taken?</summary><div><p>Every date is checked against your Calendly before anything is booked. For a date that isn't open, Standing offers up to 3 other open times that same day, or "Skip this week".</p></div></details>
 <details><summary>What about time zones?</summary><div><p>Clients see times in their own time zone. Sessions repeat at the same clock time in your time zone, across daylight-saving changes.</p></div></details>

@@ -32,7 +32,7 @@ Standing is free and open source (MIT). It is not made by or affiliated with Cal
 
 ## Calendly's limits
 
-Calendly limits how many bookings an app can make for one user: **5 a day on the Free plan**, and 10 a minute, 50 an hour and 100 a day on paid plans. Standing books the first sessions right away and finishes the rest with a background job that runs every minute and waits out any limit. On Calendly's Free plan a 12-session series takes three days to finish booking. The client's series page shows what's booked and what's waiting.
+Calendly limits how many bookings an app can make for one user: **5 a day on the Free plan**, and 10 a minute, 50 an hour and 100 a day on paid plans below Enterprise. Standing books the first sessions right away and finishes the rest with a background job that runs every minute and waits out any limit. On Calendly's Free plan a 12-session series takes three days to finish booking. The client's series page shows what's booked and what's waiting.
 
 Before booking, Standing re-checks every chosen time against Calendly. If someone else takes a time in between, that one session is marked "not booked" and the rest go ahead.
 
@@ -40,7 +40,7 @@ Before booking, Standing re-checks every chosen time against Calendly. If someon
 
 - Anyone with a link can book under any name and email address, just as on a Calendly booking page; Calendly then emails that address. Standing doesn't confirm the email first. The caps above limit how much one link can take in a day.
 - If a Worker stops between Calendly renewing an owner's sign-in and Standing saving the new tokens, the owner has to reconnect. Calendly's refresh tokens work only once, so Standing can't recover them.
-- Calendly's API doesn't show an event type's buffer times or daily limits, so two clients' queued series can still collide there. Calendly makes the final check, and only the clashing session is marked "not booked".
+- Standing doesn't apply an event type's buffer times or daily limits to sessions still waiting to be booked, so two clients' queued series can still collide there. Calendly makes the final check, and only the clashing session is marked "not booked".
 - If Calendly times out or errors while booking a session, that session is marked for the client to check rather than retried, because it may have been booked.
 - Tested against the real Calendly API on 2026-12-18 (Free plan, one owner), locally and again on the hosted copy: connecting, reading availability, checking a 3-session weekly series, booking it (Google Meet location and a custom question came through), and canceling it. Not yet tried for real: phone-call and in-person locations, text reminders (they need a paid Calendly plan), disconnecting (token revocation), and what Calendly sends when the Free plan's 5-a-day limit is hit. The automated tests cover these against a fake that follows Calendly's documentation.
 
