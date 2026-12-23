@@ -1,7 +1,9 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { handle, type Deps } from "../src/app";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { handle, LIMITS, type Deps } from "../src/app";
 import { bookPendingForOwner, releaseStuck, runAll } from "../src/booker";
 import { purgeOld, type Env } from "../src/db";
+import type { EventType } from "../src/calendly";
+import { bookingTemplate, type ClientDetails } from "../src/eventtypes";
 import { eventType, FakeCalendly, testDb, testEnv } from "./support";
 import type { DatabaseSync } from "node:sqlite";
 
@@ -610,6 +612,151 @@ describe("fixes from the second review", () => {
   });
 });
 
+describe("text reminders", () => {
+  const NUMBER = "+16095550100";
+  let link: string;
+  beforeEach(async () => {
+    await signIn();
+    link = await makeLink();
+    jar.clear();
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  function book(count: number, extra: Record<string, unknown> = {}): Promise<Response> {
+    return call(`/b/${link}/book`, {
+      json: {
+        name: "Ana",
+        email: "ana@example.com",
+        timezone: "America/New_York",
+        answers: {},
+        first: new Date(TUE).toISOString(),
+        interval: 1,
+        count,
+        starts: Array.from({ length: count }, (_, i) => new Date(TUE + i * WEEK).toISOString()),
+        ...extra,
+      },
+    });
+  }
+  const stored = () => JSON.stringify(raw.prepare("SELECT * FROM series").all()) + JSON.stringify(raw.prepare("SELECT * FROM bookings").all());
+
+  it("the booking form offers an optional, labelled field that says texts depend on the owner", async () => {
+    const html = await (await call(`/b/${link}`)).text();
+    expect(html).toContain('<label for="sms">Phone for text reminders (optional)</label>');
+    expect(html).toContain("Calendly texts reminders to this number only if Coach Casey has text reminders turned on. Leave blank for email only.");
+    expect(html).toContain("reply STOP to any of them to stop");
+    expect(html).not.toMatch(/id="sms"[^>]*required/);
+  });
+
+  it("passes the number, in E.164 form, with every session of the series, including later runs", async () => {
+    const res = await book(10, { textReminderNumber: "+1 (609) 555-0100" });
+    expect(res.status).toBe(200);
+    await settle();
+    expect(cal.invitees).toHaveLength(8);
+    now += 60_000;
+    await runAll(env, cal.fetch as typeof fetch, now);
+    expect(cal.invitees).toHaveLength(10);
+    for (const i of cal.invitees) expect((i.body.invitee as Record<string, unknown>).text_reminder_number).toBe(NUMBER);
+  });
+
+  it("sends no text_reminder_number when the client leaves it blank", async () => {
+    expect((await book(2, { textReminderNumber: "" })).status).toBe(200);
+    await settle();
+    expect(cal.invitees).toHaveLength(2);
+    for (const i of cal.invitees) expect(i.body.invitee).not.toHaveProperty("text_reminder_number");
+    expect(stored()).not.toContain("text_reminder_number");
+  });
+
+  it("refuses a number without a country code before queueing anything", async () => {
+    const res = await book(2, { textReminderNumber: "609-555-0100" });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toMatch(/country code/);
+    expect(raw.prepare("SELECT COUNT(*) AS n FROM series").get()).toEqual({ n: 0 });
+    expect(cal.invitees).toHaveLength(0);
+  });
+
+  it("is deleted with the series 30 days after the last session, and on disconnect", async () => {
+    await book(2, { textReminderNumber: NUMBER });
+    await settle();
+    expect(stored()).toContain(NUMBER);
+    await purgeOld(env, TUE + WEEK + 31 * DAY);
+    expect(stored()).not.toContain(NUMBER);
+
+    await book(2, { textReminderNumber: NUMBER, first: new Date(TUE + 2 * WEEK).toISOString(), starts: [TUE + 2 * WEEK, TUE + 3 * WEEK].map((t) => new Date(t).toISOString()) });
+    await settle();
+    expect(stored()).toContain(NUMBER);
+    await signIn();
+    expect((await call("/dashboard/disconnect", form({}))).status).toBe(303);
+    expect(stored()).not.toContain(NUMBER);
+  });
+
+  it("books the series without the number if Calendly refuses it, and tells the client", async () => {
+    cal.refuseTextNumber = true;
+    const res = await book(3, { textReminderNumber: NUMBER });
+    const { manageUrl } = (await res.json()) as { manageUrl: string };
+    await settle();
+    expect(cal.invitees).toHaveLength(3);
+    for (const i of cal.invitees) expect(i.body.invitee).not.toHaveProperty("text_reminder_number");
+    expect(stored()).not.toContain(NUMBER);
+    const page = await (await call(manageUrl)).text();
+    expect(page.match(/Booked/g)).toHaveLength(3);
+    expect(page).toContain("Calendly didn't accept the phone number for text reminders");
+  });
+
+  it("also books without the number when Calendly's refusal doesn't name the field", async () => {
+    cal.refuseTextNumber = true;
+    cal.refuseTextNumberAs = "generic";
+    const res = await book(2, { textReminderNumber: NUMBER });
+    const { manageUrl } = (await res.json()) as { manageUrl: string };
+    await settle();
+    expect(cal.invitees).toHaveLength(2);
+    expect(stored()).not.toContain(NUMBER);
+    const page = await (await call(manageUrl)).text();
+    expect(page.match(/Booked/g)).toHaveLength(2);
+    expect(page).toContain("Calendly didn't accept the phone number for text reminders");
+  });
+
+  it("keeps the number when the refusal had another cause, such as a time that was just taken", async () => {
+    const res = await book(3, { textReminderNumber: NUMBER });
+    const { manageUrl } = (await res.json()) as { manageUrl: string };
+    cal.open.delete(TUE); // taken after the check, before booking
+    await settle();
+    expect(cal.invitees).toHaveLength(2);
+    for (const i of cal.invitees) expect((i.body.invitee as Record<string, unknown>).text_reminder_number).toBe(NUMBER);
+    expect(stored()).toContain(NUMBER);
+    const page = await (await call(manageUrl)).text();
+    expect(page).toContain("no longer available");
+    expect(page).not.toContain("Calendly didn't accept the phone number");
+  });
+
+  it("never writes the number to the logs", async () => {
+    const logged: unknown[] = [];
+    for (const m of ["log", "info", "warn", "error", "debug"] as const) {
+      vi.spyOn(console, m).mockImplementation((...args: unknown[]) => void logged.push(args));
+    }
+    cal.failNextBookingWith = 503;
+    await book(2, { textReminderNumber: NUMBER });
+    await settle();
+    cal.refuseTextNumber = true;
+    cal.open.add(TUE + 4 * WEEK);
+    cal.open.add(TUE + 5 * WEEK);
+    await book(2, { textReminderNumber: NUMBER, first: new Date(TUE + 4 * WEEK).toISOString(), starts: [TUE + 4 * WEEK, TUE + 5 * WEEK].map((t) => new Date(t).toISOString()) });
+    await settle();
+    expect(JSON.stringify(logged, (_k, v) => (v instanceof Error ? v.message : v))).not.toContain("5550100");
+  });
+
+  it("the privacy page and home page say the number is kept, what for, and for how long", async () => {
+    const privacy = await (await call("/privacy")).text();
+    expect(privacy).toContain("the phone number for text reminders if you give one");
+    expect(privacy).toContain("deleted from Standing 30 days after the last session in the series");
+    expect(privacy).toContain("Standing never texts you itself.");
+    const home = await (await call("/")).text();
+    expect(home).toContain("the number they give for text reminders if they give one");
+    expect(home).toContain("<summary>Will Calendly text my clients reminders?</summary>");
+    expect(home).toContain("texts haven't yet been tried against the real Calendly");
+    expect(home).toMatch(/Not yet tried against the real Calendly:[^<]*text reminders/);
+  });
+});
+
 describe("home page", () => {
   it("asks proxies not to change the page, so no analytics script gets injected", async () => {
     const res = await call("/");
@@ -639,7 +786,7 @@ describe("home page", () => {
 
   // Calendly's Acceptable Use Policy bans its names in meta tags or other hidden text.
   it("keeps Calendly out of the title, meta and link tags, hidden labels, and link text", async () => {
-    const pages = [await (await call("/")).text(), await (await call("/privacy")).text()];
+    const pages = [await (await call("/")).text(), await (await call("/privacy")).text(), await (await call("/guide/weekly-sessions")).text()];
     await signIn();
     pages.push(await (await call("/")).text());
     pages.push(await (await call("/dashboard")).text());
@@ -673,7 +820,10 @@ describe("home page", () => {
     const xml = await res.text();
     expect(xml).toMatch(/^<\?xml version="1.0" encoding="UTF-8"\?>/);
     expect(xml).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">');
-    expect([...xml.matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1])).toEqual([`${BASE}/`, `${BASE}/privacy`]);
+    expect([...xml.matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1])).toEqual([`${BASE}/`, `${BASE}/privacy`, `${BASE}/guide/weekly-sessions`]);
+    // Only the guide keeps a dated record of its changes (its dateline), so only it has a lastmod.
+    expect(xml).toContain(`<url><loc>${BASE}/guide/weekly-sessions</loc><lastmod>2026-12-23</lastmod></url>`);
+    expect(xml.match(/<lastmod>/g)).toHaveLength(1);
     expect(xml).not.toMatch(/calendly/i);
     const robots = await call("/robots.txt");
     expect(robots.headers.get("Content-Type")).toBe("text/plain; charset=utf-8");
@@ -687,6 +837,11 @@ describe("home page", () => {
     const html = await (await call("/")).text();
     expect(html).toContain("<summary>Can't Calendly do this already?</summary>");
     expect(html).toContain("recurring sessions, booked by the client in one visit. Not made by or affiliated with Calendly.");
+    // The same dated staff statement as the guide, which carries the sources.
+    const staff = "Calendly staff said as much on its community forum in October 2026.";
+    expect(html).toContain(staff);
+    expect(await (await call("/guide/weekly-sessions")).text()).toContain(staff);
+    expect(html).not.toContain("no timeline");
   });
 
   it("says it's independent of Calendly and explains each permission", async () => {
@@ -701,7 +856,11 @@ describe("home page", () => {
       expect(html).toContain(`<q>${scope}</q>`);
     }
     expect(html).toContain("Paid event types");
-    expect(html).toContain("5 a day on Calendly's Free plan, 100 a day on paid plans");
+    expect(html).toContain("5 a day on Calendly's Free plan, 100 a day on paid plans below Enterprise.");
+    // Calendly's API has returned buffer times since 13 Nov 2026 and meeting limits since
+    // 16 Dec 2026, so this limit is Standing's, not the API's.
+    expect(html).toContain("Standing doesn't apply an event type's buffer times or daily caps to sessions still waiting to be booked");
+    expect(html).not.toContain("Calendly's API doesn't show");
     expect(html).not.toMatch(/<(script|link rel="stylesheet"|img|iframe)\b/);
     expect(new TextEncoder().encode(html).length).toBeLessThan(40_000);
   });
@@ -714,6 +873,132 @@ describe("home page", () => {
     const signedIn = await (await call("/")).text();
     expect(signedIn).toContain('<a class="btn" href="/dashboard">Go to your links');
     expect(signedIn).not.toContain('href="/connect"');
+  });
+});
+
+describe("guide to weekly sessions", () => {
+  const PATH = "/guide/weekly-sessions";
+
+  it("is a public page with its own title, description and canonical link", async () => {
+    const res = await call(PATH);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toContain("text/html");
+    const html = await res.text();
+    expect(html).toContain("<title>Recurring weekly sessions for regular clients: what works today</title>");
+    expect(html).toContain('<meta property="og:title" content="Recurring weekly sessions for regular clients: what works today">');
+    expect(html).toContain(
+      '<meta name="description" content="How to let regular clients book weekly or every-other-week sessions, or a whole term: built-in options, add-ons, other schedulers, and a free tool. Checked December 2026.">',
+    );
+    expect(html).toContain(`<link rel="canonical" href="${BASE}${PATH}">`);
+    expect(html).toContain("<h1>Recurring weekly sessions in Calendly: what works today</h1>");
+    // The same day as the sitemap's lastmod (2026-12-23), from GUIDE_CHECKED.
+    expect(html).toContain("Checked 23 December 2026 by Thomas Sodon, who built Standing (one of the options below). Standing is not made by or affiliated with Calendly.");
+    expect(html).toContain("Details are from each product's own page on 23 December 2026");
+  });
+
+  it("quotes the latest dated staff replies, not the September 2025 one", async () => {
+    const html = await (await call(PATH)).text();
+    expect(html).toContain(
+      'On 13 October, in a thread about multi-session events such as a webinar series, a Community Manager wrote that "Calendly doesn\'t currently support registering someone for an entire multi-session series in one booking"',
+    );
+    expect(html).toContain('an employee wrote that "the recurring-appointment-series request is a separate capability gap"');
+    expect(html).toContain("creating-a-multi-session-event-e-g-a-webinar-series-6112");
+    expect(html).toContain("recurring-appointments-sms-consent-a-major-gap-for-coaches-and-other-practitioners-6135");
+    expect(html).not.toContain("recurring-meetings-4614");
+    expect(html).not.toContain("September 2025");
+  });
+
+  it("says the AI connector hasn't been tested for a series", async () => {
+    const html = await (await call(PATH)).text();
+    expect(html).toContain("On 11 March 2026 Calendly launched its own connector for AI assistants.");
+    expect(html).toContain("I haven't tested whether it can book a whole run of weekly sessions");
+  });
+
+  it("gives the term limits the code enforces: the dashboard's choices, the cap, and skipping an open week", async () => {
+    await signIn();
+    const dashboard = await (await call("/dashboard")).text();
+    const select = dashboard.match(/<select id="max" name="max_sessions">([\s\S]*?)<\/select>/)![1]!;
+    const choices = [...select.matchAll(/<option value="(\d+)"/g)].map((m) => Number(m[1]));
+    expect(choices.at(-1)).toBe(LIMITS.maxSessionsCap);
+    const html = await (await call(PATH)).text();
+    expect(html).toContain(`up to ${LIMITS.maxSessionsCap} sessions in one go`);
+    expect(html).toContain(`(${choices.slice(0, -1).join(", ")} or ${choices.at(-1)})`);
+
+    // "Skipped weeks count toward the number of sessions chosen": 3 weeks checked, the open
+    // middle one skipped, 2 booked.
+    const link = await makeLink();
+    jar.clear();
+    const starts = [TUE, TUE + 2 * WEEK];
+    const res = await call(`/b/${link}/book`, {
+      json: {
+        name: "Ana",
+        email: "ana@example.com",
+        timezone: "America/New_York",
+        answers: {},
+        first: new Date(TUE).toISOString(),
+        interval: 1,
+        count: 3,
+        starts: starts.map((t) => new Date(t).toISOString()),
+      },
+    });
+    expect(res.status).toBe(200);
+    await settle();
+    expect(cal.open.has(TUE + WEEK)).toBe(true);
+    expect(cal.invitees.map((i) => Date.parse(String(i.body.start_time)))).toEqual(starts);
+  });
+
+  it("compares the other tools' terms as their own pages describe them", async () => {
+    const html = await (await call(PATH)).text();
+    // App Store: "Skip an occurrence when needed". StandingSlot's public page: "A series carries
+    // on week by week until you end it" and "keeps the next few weeks booked".
+    expect(html).toContain("SessionsAhead plans up to 24 sessions and lets you skip a date when needed;");
+    expect(html).toContain(
+      "a StandingSlot series carries on until you end it, and it keeps the next few weeks booked.",
+    );
+    expect(html).not.toContain("no end date");
+    expect(html).not.toContain("a last date or a number of sessions");
+  });
+
+  it("links only to sections that exist on the page", async () => {
+    const html = await (await call(PATH)).text();
+    const targets = [...html.matchAll(/href="#([^"]+)"/g)].map((m) => m[1]);
+    expect(targets.length).toBeGreaterThan(2);
+    for (const id of targets) expect(html).toContain(`id="${id}"`);
+  });
+
+  it("answers HEAD with headers and no body", async () => {
+    const res = await call(PATH, { method: "HEAD" });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toContain("text/html");
+    expect(await res.text()).toBe("");
+    expect((await call(PATH + "/", { method: "HEAD" })).status).toBe(405);
+  });
+
+  it("keeps Calendly out of the head, link text and hidden attributes", async () => {
+    const html = await (await call(PATH)).text();
+    const head = html.slice(0, html.indexOf("</head>"));
+    for (const tag of head.matchAll(/<title>[^<]*<\/title>|<meta\b[^>]*>|<link\b[^>]*>/g)) expect(tag[0]).not.toMatch(/calendly/i);
+    expect(head).toContain('<meta property="og:image:alt"');
+    expect(html).not.toContain("application/ld+json");
+    const links = [...html.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/g)];
+    expect(links.length).toBeGreaterThan(10);
+    for (const a of links) expect(a[1]).not.toMatch(/calendly/i);
+    for (const attr of html.matchAll(/\s(?:aria-label|alt|title)="([^"]*)"/g)) expect(attr[1]).not.toMatch(/calendly/i);
+  });
+
+  it("says plainly that text reminders haven't been tried live", async () => {
+    const html = await (await call(PATH)).text();
+    expect(html).toContain("Text reminders not yet tried live.");
+    expect(html).toContain("hasn't been tried against the real Calendly yet");
+    expect(html).not.toContain("Standing doesn't collect one yet");
+    // "Calendly's help pages say texts need a paid plan": both pages are in the sources.
+    expect(html).toContain('<a href="https://calendly.com/help/how-to-send-text-messages-with-automations">help article on text messages</a>');
+    expect(html).toContain('<a href="https://calendly.com/help/how-to-set-up-basic-notifications">help article on basic notifications</a>');
+  });
+
+  it("is linked from the home page with plain link text", async () => {
+    const html = await (await call("/")).text();
+    expect(html).toContain('<a href="/guide/weekly-sessions">the guide to weekly sessions</a>');
   });
 });
 

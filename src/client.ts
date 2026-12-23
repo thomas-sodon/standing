@@ -211,6 +211,7 @@ export const CLIENT_SCRIPT = String.raw`
     api("/book", {
       name: $("name").value,
       email: $("email").value,
+      textReminderNumber: $("sms").value,
       timezone: tz,
       locationIndex: l ? l.index : null,
       locationInput: l && l.ask ? $("loc-input").value : null,

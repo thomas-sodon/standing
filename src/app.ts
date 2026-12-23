@@ -22,10 +22,11 @@ import {
 } from "./db";
 import { bookingTemplate, eligibility, enabledQuestions, locationChoices } from "./eventtypes";
 import { escape, h, jsonForScript, page, raw, setBaseUrl, type Raw } from "./html";
+import { GUIDE_CHECKED, GUIDE_CSS, GUIDE_DESCRIPTION, GUIDE_PATH, GUIDE_TITLE, guideBody } from "./guide";
 import { DISCONNECT_EFFECTS, HOME_CSS, HOME_NAV, HOME_TITLE, homeBody } from "./home";
 import { availabilityWindows, classify, markHeld, validateChoice, type Slot } from "./plan";
 import { isValidTimeZone, iso, localDate, seriesStarts } from "./time";
-import { bookPendingForOwner } from "./booker";
+import { bookPendingForOwner, NO_TEXTS } from "./booker";
 
 export interface Deps {
   fetch: Fetch;
@@ -127,7 +128,9 @@ async function readJson(req: Request): Promise<Record<string, unknown> | null> {
 }
 
 /** Public pages: listed in sitemap.xml and answered for HEAD. Add new public pages here. */
-const PUBLIC_PAGES = ["/", "/privacy"];
+const PUBLIC_PAGES = ["/", "/privacy", GUIDE_PATH];
+/** The sitemap's <lastmod> (YYYY-MM-DD), only for pages that keep a dated record of their changes. */
+const LAST_MODIFIED: Record<string, string> = { [GUIDE_PATH]: GUIDE_CHECKED };
 
 function baseOf(env: Env): string {
   return env.BASE_URL.replace(/\/+$/, "");
@@ -135,7 +138,10 @@ function baseOf(env: Env): string {
 
 function sitemap(env: Env): Response {
   const base = baseOf(env);
-  const urls = PUBLIC_PAGES.map((p) => `<url><loc>${escape(base + p)}</loc></url>`).join("\n");
+  const urls = PUBLIC_PAGES.map((p) => {
+    const lastmod = LAST_MODIFIED[p];
+    return `<url><loc>${escape(base + p)}</loc>${lastmod ? `<lastmod>${escape(lastmod)}</lastmod>` : ""}</url>`;
+  }).join("\n");
   const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
   return new Response(xml, { headers: { "Content-Type": "application/xml; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
 }
@@ -164,6 +170,7 @@ export async function handle(req: Request, env: Env, deps: Deps): Promise<Respon
   try {
     if (method === "GET" && path === "/") return home(req, env, deps);
     if (method === "GET" && path === "/privacy") return privacy();
+    if (method === "GET" && path === GUIDE_PATH) return guide();
     if (method === "GET" && path === "/sitemap.xml") return sitemap(env);
     if (method === "GET" && path === "/robots.txt") return robots(env);
     if (method === "GET" && path === "/connect") return connect(env, deps);
@@ -210,7 +217,7 @@ function privacy(): Response {
   return page(
     "Privacy - Standing",
     h`<h1>Privacy</h1>
-<p class="muted small">Last updated December 18, 2026</p>
+<p class="muted small">Last updated December 20, 2026</p>
 <p>Standing is run by Thomas Sodon (<a href="mailto:contact@thomassodon.com">contact@thomassodon.com</a>). It stores only what it needs to book sessions.
 For what each Calendly permission is used for, see <a href="/#access">Access &amp; data</a> on the home page.</p>
 <h2>Owners (people who connect Calendly)</h2>
@@ -218,8 +225,9 @@ For what each Calendly permission is used for, see <a href="/#access">Access &am
 Your links: which event type each one is for, and its settings.</p>
 <p>Disconnecting from your links page deletes all of it and your clients' series, and asks Calendly to revoke the tokens. ${DISCONNECT_EFFECTS}</p>
 <h2>Clients (people who book a series)</h2>
-<p>Your name, email, time zone, the answers you give to the owner's questions, your phone number if the owner calls you, the session times, and a reference to each Calendly booking.
-They are sent to Calendly to make the bookings, and deleted from Standing 30 days after the last session in the series.</p>
+<p>Your name, email, time zone, the answers you give to the owner's questions, your phone number if the owner calls you, the phone number for text reminders if you give one, the session times, and a reference to each Calendly booking.
+They are sent to Calendly to make the bookings, and deleted from Standing 30 days after the last session in the series.
+Standing uses the text-reminder number only to pass it to Calendly with each session, so Calendly can text you reminders if the owner has them turned on. Standing never texts you itself.</p>
 <h2>What Standing doesn't do</h2>
 <p>No ads, no analytics, no tracking cookies, no selling or sharing of data. The only cookies are for owner sign-in: one that keeps you signed in, and a short-lived one used while you connect Calendly.
 Standing runs on Cloudflare: the app on Cloudflare Workers, and the data above in a Cloudflare D1 database. Bookings are made through Calendly. Their own privacy policies apply to them.</p>
@@ -227,6 +235,10 @@ Standing runs on Cloudflare: the app on Cloudflare Workers, and the data above i
 <p>Questions or deletion requests: <a href="mailto:contact@thomassodon.com">contact@thomassodon.com</a>.</p>`,
     { canonical: "/privacy" },
   );
+}
+
+function guide(): Response {
+  return page(GUIDE_TITLE, guideBody(), { css: GUIDE_CSS, description: GUIDE_DESCRIPTION, canonical: GUIDE_PATH });
 }
 
 // ---------- Owner sign-in ----------
@@ -471,6 +483,9 @@ async function bookingPage(env: Env, deps: Deps, link: LinkRow): Promise<Respons
 <section class="card" id="step-details" hidden><h2>4. Your details</h2>
 <label for="name">Name</label><input id="name" autocomplete="name">
 <label for="email">Email</label><input id="email" type="email" autocomplete="email">
+<label for="sms">Phone for text reminders (optional)</label><input id="sms" type="tel" autocomplete="tel" inputmode="tel" aria-describedby="sms-help">
+<p class="small muted" id="sms-help">Calendly texts reminders to this number only if ${ctx.owner.name} has text reminders turned on. Leave blank for email only.
+Include the country code, like +1 for the US. Giving a number means you agree to these texts; reply STOP to any of them to stop. Your carrier's message rates may apply.</p>
 <div id="locations"></div>
 <div id="loc-input-row" hidden><label for="loc-input" id="loc-input-label"></label><input id="loc-input" type="tel" autocomplete="tel"></div>
 <div id="questions"></div>
@@ -587,6 +602,7 @@ async function book(req: Request, env: Env, deps: Deps, link: LinkRow): Promise<
     timezone,
     locationIndex: typeof body.locationIndex === "number" ? body.locationIndex : null,
     locationInput: typeof body.locationInput === "string" ? body.locationInput : null,
+    textReminderNumber: typeof body.textReminderNumber === "string" ? body.textReminderNumber : null,
     answers:
       body.answers && typeof body.answers === "object" && !Array.isArray(body.answers)
         ? Object.fromEntries(Object.entries(body.answers as Record<string, unknown>).map(([k, v]) => [k, String(v ?? "")]))
@@ -694,6 +710,9 @@ async function seriesPage(env: Env, deps: Deps, id: string, key: string, ask = f
     h`<h1>Your series</h1>
 <p>For ${series.invitee_name}. Calendly emails an invite for each session as it's booked.
 <strong>Bookmark this page</strong>: it's the only way to see or cancel the whole series here.</p>
+${bookings.some((b) => b.error === NO_TEXTS)
+  ? h`<p class="warn">Calendly didn't accept the phone number for text reminders, so the sessions were booked without them. Calendly still emails an invite for each session.</p>`
+  : ""}
 ${waiting ? h`<p class="warn">Some sessions are still being booked. Calendly limits how fast apps can book, so this can take a few minutes, or a few days on Calendly's Free plan. This page refreshes by itself.</p>` : ""}
 <table><thead><tr><th>When</th><th>Status</th></tr></thead><tbody>
 ${bookings.map(
