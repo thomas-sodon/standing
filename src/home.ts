@@ -264,9 +264,9 @@ ${cta(signedIn)}
 <div class="fit-grid">
 <div><h4 class="yn ok">${raw(icon("ok"))}Works with</h4><ul><li>One-on-one Calendly event types that book instantly.</li><li>Locations: in person, phone, Zoom, Google Meet, Microsoft Teams, GoTo Meeting, or none.</li></ul></div>
 <div><h4 class="yn warn">${raw(icon("no"))}Doesn't work with</h4><ul><li>Paid event types, because Calendly's booking API can't take payment.</li><li>Round robin or collective event types.</li></ul></div>
-<div><h4 class="yn warn">${raw(icon("lim"))}Calendly's daily limit</h4><ul><li>Calendly limits how many bookings an app can make: 5 a day on Calendly's Free plan, 100 a day on paid plans.</li><li>Long series on the Free plan take several days to finish booking. Standing books the rest in the background.</li></ul></div>
+<div><h4 class="yn warn">${raw(icon("lim"))}Calendly's daily limit</h4><ul><li>Calendly limits how many bookings an app can make: 5 a day on Calendly's Free plan, 100 a day on paid plans below Enterprise.</li><li>Long series on the Free plan take several days to finish booking. Standing books the rest in the background.</li></ul></div>
 </div>
-<p class="also"><strong>One more:</strong> Calendly's API doesn't show an event type's buffer times or daily caps, so a session waiting to be booked can still clash. Calendly makes the final check, and only that session is marked "Not booked".</p>
+<p class="also"><strong>One more:</strong> Standing doesn't apply an event type's buffer times or daily caps to sessions still waiting to be booked, so one of them can still clash. Calendly makes the final check, and only that session is marked "Not booked".</p>
 </div></div></section>
 
 <section class="band" id="access" aria-labelledby="access-title"><div class="wrap">
@@ -290,7 +290,7 @@ ${cta(signedIn)}
 <div class="store"><h3>What Standing stores, and for how long</h3>
 <div class="three">
 <div class="panel"><h4>About you</h4><p>Your Calendly name, email, time zone and user ID. The access tokens Calendly issues to Standing, stored <span class="lock">encrypted</span>. Your links: which event type each one is for, and its settings. Kept until you disconnect.</p></div>
-<div class="panel"><h4>About your clients</h4><p>Name, email, time zone, their answers to your questions, their phone number if you call them, the session times, and a reference to each Calendly booking. Deleted 30 days after the last session in the series.</p></div>
+<div class="panel"><h4>About your clients</h4><p>Name, email, time zone, their answers to your questions, their phone number if you call them, the number they give for text reminders if they give one, the session times, and a reference to each Calendly booking. Deleted 30 days after the last session in the series.</p></div>
 <div class="panel"><h4>Nothing else</h4><p>No ads, no analytics, no tracking cookies, no selling or sharing of data. The only cookies are for owner sign-in.</p></div>
 </div>
 <div class="leave"><h3>Leaving is one button.</h3><p>Disconnect on your links page and Standing deletes your data, your links and your clients' series, and asks Calendly to revoke its access. ${raw(DISCONNECT_EFFECTS)} Deleting is covered by the automated tests; the request to Calendly hasn't yet been tried against the live API (<a href="#proof">what's been tested</a>). Details on the <a href="/privacy">privacy page</a>.</p></div>
@@ -303,7 +303,7 @@ ${cta(signedIn)}
 <div class="panel"><h3>Tested on every change</h3><p>Automated tests run on GitHub for every push to the main branch and every pull request.</p></div>
 <div class="panel"><h3>Tested for real on December 18, 2026</h3><p>Against the real Calendly API on the Free plan: connecting, reading availability, then checking, booking and canceling a 3-session weekly series.</p></div>
 </div>
-<p class="untested">Not yet tried against the real Calendly: phone and in-person locations, asking Calendly to revoke access when you disconnect, and what Calendly sends when the Free plan's 5-a-day limit is hit. The automated tests cover these against a stand-in that follows Calendly's documentation. Deleting your data on disconnect happens in Standing's own database, and the automated tests check it.</p>
+<p class="untested">Not yet tried against the real Calendly: phone and in-person locations, text reminders, asking Calendly to revoke access when you disconnect, and what Calendly sends when the Free plan's 5-a-day limit is hit. The automated tests cover these against a stand-in that follows Calendly's documentation. Deleting your data on disconnect happens in Standing's own database, and the automated tests check it.</p>
 </div></section>
 
 <section class="band" id="maker" aria-labelledby="maker-title"><div class="wrap"><div class="maker">
@@ -322,11 +322,12 @@ ${raw(MONOGRAM(72))}
 
 <section class="band" id="faq" aria-labelledby="faq-title"><div class="wrap faq">
 <div class="sec-head"><p class="eyebrow">Good to know</p><h2 id="faq-title">Questions</h2></div>
-<details><summary>Can't Calendly do this already?</summary><div><p>Not as of December 2026. Calendly has no setting that lets a client book a repeating series. Its own workarounds, such as a link on the confirmation page to book another session, or Meeting Packages on paid plans, still book each session individually, not as a repeating series. Calendly staff have said there is no timeline for recurring booking. If Calendly adds it, you won't need Standing.</p></div></details>
+<details><summary>Can't Calendly do this already?</summary><div><p>Not as of December 2026. Calendly has no setting that lets a client book a repeating series. Calendly staff said as much on its community forum in October 2026. Its own workarounds, such as a link on the confirmation page to book another session, or Meeting Packages on paid plans, still book each session individually, not as a repeating series. If Calendly adds it, you won't need Standing.</p><p>Every option, with sources: <a href="/guide/weekly-sessions">the guide to weekly sessions</a>.</p></div></details>
 <details><summary>How long can a series be?</summary><div><p>You set the most sessions per series, up to 26. Clients choose every week or every other week. On Calendly's Free plan, a long series takes several days to finish booking (see <a href="#limits">the daily limit</a>); the client's series page shows what's booked and what's waiting.</p></div></details>
 <details open><summary>What if one of the dates is already taken?</summary><div><p>Every date is checked against your Calendly before anything is booked. For a date that isn't open, Standing offers up to 3 other open times that same day, or "Skip this week".</p></div></details>
 <details><summary>What about time zones?</summary><div><p>Clients see times in their own time zone. Sessions repeat at the same clock time in your time zone, across daylight-saving changes.</p></div></details>
 <details><summary>How do clients reschedule or cancel?</summary><div><p>Each session is a normal Calendly booking, so it can be rescheduled or canceled from Calendly's own emails. To cancel the whole series, the client uses their private series page on Standing.</p></div></details>
+<details><summary>Will Calendly text my clients reminders?</summary><div><p>Maybe: texts haven't yet been tried against the real Calendly (<a href="#proof">what's been tested</a>). On the booking form, a client can give a phone number for text reminders, and Standing passes it to Calendly with every session in the series. Any texts come from Calendly, not Standing. Calendly's help pages say text reminders need a paid Calendly plan (they don't work during the free trial) and text notifications turned on for the event type. If Calendly refuses the number, Standing books the sessions without it and tells the client. Clients who leave the number blank get email only. Passing the number is covered by the automated tests.</p></div></details>
 <details><summary>What happens if I disconnect?</summary><div><p>Standing deletes your data, your links and your clients' series, and asks Calendly to revoke its access. ${raw(DISCONNECT_EFFECTS)}</p></div></details>
 <details><summary>Is it really free?</summary><div><p>Yes. Standing is free and open source under the MIT license, with no ads. You can read the code on <a href="https://github.com/thomas-sodon/standing">GitHub</a>.</p></div></details>
 </div></section>

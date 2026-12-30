@@ -1,11 +1,13 @@
 // Turns pending sessions into Calendly bookings, a few at a time, within Calendly's limits.
 
-import { Calendly, CalendlyError, type Fetch, type InviteeRequest } from "./calendly";
+import { Calendly, CalendlyError, type Fetch, type Invitee, type InviteeRequest } from "./calendly";
 import { accessToken, getOwner, updateBooking, type BookingRow, type Env } from "./db";
 import { iso } from "./time";
 
 const CHECK_CALENDLY = "Couldn't confirm this booking. Check your Calendly invites for this date.";
 const MAX_BACKOFF = 6 * 3600;
+/** Kept on a booked session whose series lost its text-reminder number. */
+export const NO_TEXTS = "Booked without text reminders: Calendly didn't accept the phone number.";
 
 /** Calendly allows 10 bookings a minute on paid plans; leave room for retries. */
 export const PER_OWNER_PER_RUN = 8;
@@ -45,6 +47,8 @@ export async function bookPendingForOwner(
     return { ...result, deferred: true };
   }
 
+  // Series whose text-reminder number Calendly refused during this run.
+  const droppedNumber = new Set<string>();
   for (const b of pending) {
     if (Date.parse(b.start_time) <= nowMs) {
       await updateBooking(env, b.id, { status: "failed", error: "This time passed before it could be booked." }, nowMs);
@@ -60,9 +64,35 @@ export async function bookPendingForOwner(
       .run();
     if (!claim.meta.changes) continue;
     const template = JSON.parse(b.request_json) as Omit<InviteeRequest, "start_time">;
+    if (droppedNumber.has(b.series_id)) delete template.invitee.text_reminder_number;
     try {
-      const invitee = await client.createInvitee({ ...template, start_time: b.start_time });
-      await updateBooking(env, b.id, { status: "booked", event_uri: invitee.event, invitee_uri: invitee.uri, error: null }, nowMs);
+      let invitee: Invitee;
+      let note: string | null = null;
+      try {
+        invitee = await client.createInvitee({ ...template, start_time: b.start_time });
+      } catch (e) {
+        if (!mayBeTheNumber(e, template)) throw e;
+        // Calendly refused a booking that carried the optional text-reminder number. It
+        // may have refused the number itself (its exact error for that is unknown), so try
+        // once without it. A 400 or 403 means nothing was booked, so this can't double-book.
+        // If the retry fails too, the number wasn't the problem: keep it and report that error.
+        const { text_reminder_number: _number, ...noNumber } = template.invitee;
+        const without = { ...template, invitee: noNumber };
+        invitee = await client.createInvitee({ ...without, start_time: b.start_time });
+        // Booked without the number: the session matters more than the texts, so book the
+        // rest of the series without it too (saved below, once this booking is recorded).
+        droppedNumber.add(b.series_id);
+        note = NO_TEXTS;
+      }
+      await updateBooking(env, b.id, { status: "booked", event_uri: invitee.event, invitee_uri: invitee.uri, error: note }, nowMs);
+      if (note === NO_TEXTS) {
+        const { text_reminder_number: _number, ...noNumber } = template.invitee;
+        // If this save fails, a later run just repeats the retry without the number.
+        await env.DB.prepare("UPDATE series SET request_json = ? WHERE id = ?")
+          .bind(JSON.stringify({ ...template, invitee: noNumber }), b.series_id)
+          .run()
+          .catch(() => undefined);
+      }
       result.booked++;
       if (owner.rate_backoff > 0) {
         // Booking works again: start the rate-limit wait from the bottom next time.
@@ -107,6 +137,19 @@ export async function bookPendingForOwner(
     }
   }
   return result;
+}
+
+/**
+ * Could the text-reminder number be why Calendly refused this booking? Calendly's docs don't
+ * say what it returns for a number it won't take, or for a plan or event type without texts,
+ * so don't rely on the error naming the field: any 400 or 403 on a booking with a number counts.
+ */
+function mayBeTheNumber(e: unknown, template: Omit<InviteeRequest, "start_time">): boolean {
+  return (
+    !!template.invitee.text_reminder_number &&
+    e instanceof CalendlyError &&
+    (e.status === 400 || e.status === 403)
+  );
 }
 
 async function seriesCanceled(env: Env, seriesId: string): Promise<boolean> {

@@ -133,6 +133,10 @@ export class FakeCalendly {
   rateLimitAfter = Infinity;
   retryAfter = "60";
   failNextBookingWith: number | null = null;
+  /** Refuse any booking that carries a text-reminder number, as Calendly might for one it can't text. */
+  refuseTextNumber = false;
+  /** Calendly's error for that isn't documented: "named" lists the field in details, "generic" doesn't. */
+  refuseTextNumberAs: "named" | "generic" = "named";
   revoked: string[] = [];
 
   fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -217,6 +221,15 @@ export class FakeCalendly {
         return reply(status, { title: "Error", message: status >= 500 ? "server error" : "The selected time is no longer available" });
       }
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      if (this.refuseTextNumber && (body.invitee as Record<string, unknown>)?.text_reminder_number !== undefined) {
+        return reply(400, {
+          title: "Invalid Argument",
+          message: "The supplied parameters are invalid.",
+          ...(this.refuseTextNumberAs === "named"
+            ? { details: [{ parameter: "invitee.text_reminder_number", message: "is not a valid phone number" }] }
+            : {}),
+        });
+      }
       const t = Date.parse(String(body.start_time));
       if (!this.open.has(t)) return reply(400, { title: "Invalid Argument", message: "The selected time is no longer available" });
       this.open.delete(t);

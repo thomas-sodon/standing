@@ -52,6 +52,9 @@ export function describeReason(code: string): string {
       return "the day is already full";
     case "HOLIDAY":
       return "a holiday or day off";
+    case "RANGE":
+      // Outside the event type's date range (how far ahead invitees can book).
+      return "outside the dates that can be booked";
     case "HELD":
       return "another client is already booking this time";
     default:

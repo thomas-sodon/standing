@@ -20,6 +20,7 @@ Standing is free and open source (MIT). It is not made by or affiliated with Cal
 - One-on-one Calendly event types that book instantly (not round robin or collective ones).
 - Locations: in person, phone (either side calls), Zoom, Google Meet, Microsoft Teams, GoTo Meeting, or none.
 - Custom questions: text, paragraph, phone number, single choice, multiple choice.
+- An optional phone number for Calendly's text reminders, passed as `text_reminder_number` with every session. Not yet tried against the real Calendly (see Known limits). Calendly's help pages say it sends texts only on a paid plan (not during the trial) with text notifications turned on for the event type. If a booking with a number is refused (400 or 403), Standing tries once without it; if that works, it books the rest of the series without the number and says so on the series page.
 - Up to 26 sessions per series. Weekly or every other week (the owner can turn that off).
 - Sessions repeat at the same clock time in the owner's time zone, across daylight-saving changes.
 
@@ -31,7 +32,7 @@ Standing is free and open source (MIT). It is not made by or affiliated with Cal
 
 ## Calendly's limits
 
-Calendly limits how many bookings an app can make for one user: **5 a day on the Free plan**, and 10 a minute, 50 an hour and 100 a day on paid plans. Standing books the first sessions right away and finishes the rest with a background job that runs every minute and waits out any limit. On Calendly's Free plan a 12-session series takes three days to finish booking. The client's series page shows what's booked and what's waiting.
+Calendly limits how many bookings an app can make for one user: **5 a day on the Free plan**, and 10 a minute, 50 an hour and 100 a day on paid plans below Enterprise. Standing books the first sessions right away and finishes the rest with a background job that runs every minute and waits out any limit. On Calendly's Free plan a 12-session series takes three days to finish booking. The client's series page shows what's booked and what's waiting.
 
 Before booking, Standing re-checks every chosen time against Calendly. If someone else takes a time in between, that one session is marked "not booked" and the rest go ahead.
 
@@ -39,13 +40,13 @@ Before booking, Standing re-checks every chosen time against Calendly. If someon
 
 - Anyone with a link can book under any name and email address, just as on a Calendly booking page; Calendly then emails that address. Standing doesn't confirm the email first. The caps above limit how much one link can take in a day.
 - If a Worker stops between Calendly renewing an owner's sign-in and Standing saving the new tokens, the owner has to reconnect. Calendly's refresh tokens work only once, so Standing can't recover them.
-- Calendly's API doesn't show an event type's buffer times or daily limits, so two clients' queued series can still collide there. Calendly makes the final check, and only the clashing session is marked "not booked".
+- Standing doesn't apply an event type's buffer times or daily limits to sessions still waiting to be booked, so two clients' queued series can still collide there. Calendly makes the final check, and only the clashing session is marked "not booked".
 - If Calendly times out or errors while booking a session, that session is marked for the client to check rather than retried, because it may have been booked.
-- Tested against the real Calendly API on 2026-12-18 (Free plan, one owner), locally and again on the hosted copy: connecting, reading availability, checking a 3-session weekly series, booking it (Google Meet location and a custom question came through), and canceling it. Not yet tried for real: phone-call and in-person locations, disconnecting (token revocation), and what Calendly sends when the Free plan's 5-a-day limit is hit. The automated tests cover these against a fake that follows Calendly's documentation.
+- Tested against the real Calendly API on 2026-12-18 (Free plan, one owner), locally and again on the hosted copy: connecting, reading availability, checking a 3-session weekly series, booking it (Google Meet location and a custom question came through), and canceling it. Not yet tried for real: phone-call and in-person locations, text reminders (they need a paid Calendly plan), disconnecting (token revocation), and what Calendly sends when the Free plan's 5-a-day limit is hit. The automated tests cover these against a fake that follows Calendly's documentation.
 
 ## Privacy
 
-Standing keeps the owner's Calendly name, email, time zone and tokens (encrypted), and each client's details until 30 days after their last session. No ads, analytics or tracking cookies. Disconnecting deletes the owner's data and asks Calendly to revoke access. The full policy is at `/privacy`.
+Standing keeps the owner's Calendly name, email, time zone and tokens (encrypted), and each client's details (including a text-reminder number, if they give one) until 30 days after their last session. No ads, analytics or tracking cookies. Disconnecting deletes the owner's data and asks Calendly to revoke access. The full policy is at `/privacy`.
 
 ## How it's built
 
@@ -55,6 +56,7 @@ One Cloudflare Worker and a D1 (SQLite) database, with no runtime dependencies.
 |---|---|
 | `src/app.ts` | Pages and JSON endpoints, plus `/sitemap.xml` and `/robots.txt` |
 | `src/html.ts`, `src/home.ts` | Page layout and head tags, and the home page |
+| `src/guide.ts` | The guide at `/guide/weekly-sessions`: every way to book weekly sessions, with sources |
 | `src/client.ts` | The booking page's browser script (DOM methods only, no HTML parsing) |
 | `src/booker.ts` | Books waiting sessions within Calendly's limits |
 | `src/calendly.ts` | Calendly API and OAuth client |
